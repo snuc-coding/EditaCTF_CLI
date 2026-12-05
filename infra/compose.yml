@@ -1,0 +1,27 @@
+# Build the base first:  podman build -t ctf-nsjail-base infra/nsjail-base
+x-challenge: &challenge
+  restart: unless-stopped
+  read_only: true
+  cap_add: [SYS_ADMIN]
+  security_opt:
+    - seccomp=unconfined
+    - unmask=/sys/fs/cgroup   # Podman: writable cgroups for per-jail limits
+  mem_limit: 4g
+  pids_limit: 1024
+  cpus: 2
+
+services:
+  nginx:
+    image: docker.io/library/nginx:stable-alpine
+    restart: unless-stopped
+    environment:
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      - "${HTTP_BIND:-127.0.0.1:18081}:80"
+
+  chal-ret2win:
+    <<: *challenge
+    image: localhost/chal-ret2win
+    build: ../challenges/ret2win

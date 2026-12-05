@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Routing and per-IP limit checks against a running compose stack. Run from repo root.
+W=$(nm chall.bin | awk '$3=="win"{print $1}')
+websocat -E --binary -H='CF-Connecting-IP: 203.0.113.1' tcp-l:127.0.0.1:18337 ws://127.0.0.1:18081/ret2win > bridge.log 2>&1 & b=$!
+sleep 1
+timeout 30 python3 challenges/ret2win/solve.py 127.0.0.1 18337 "$W"; echo "solve via nginx: exit $?"
+python3 - <<'P'
+import socket, time
+def open_one():
+    s = socket.create_connection(("127.0.0.1", 18337), timeout=5)
+    try:
+        return s, b"name?" in s.recv(100)
+    except OSError:
+        return s, False
+c = [open_one() for _ in range(8)]
+print("same IP, 8 connections, got prompt:", sum(ok for _, ok in c))
+P
+kill $b
+for p in ret2win nosuchchal 'a/b'; do
+  printf '%s -> ' "$p"; curl -s -o /dev/null -w '%{http_code}\n' "http://127.0.0.1:18081/$p"
+done
