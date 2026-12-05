@@ -32,4 +32,6 @@ assert.equal(maskSecret("auth login 'Ada L' 'p w"), "auth login 'Ada L' ********
 assert.equal(maskSecret("team show"), "team show")
 assert.equal(isSecretCommand("auth login me pw"), true)
 assert.equal(isSecretCommand("auth logout"), false)
+assert.equal(isSecretCommand("auth login me"), false)
+assert.equal(isSecretCommand('team join "Null Pointers"'), false)
 console.log("tokenize: all assertions passed")

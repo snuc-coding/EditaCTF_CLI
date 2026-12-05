@@ -7,8 +7,8 @@ const page = await openTerminal(process.argv[2])
 const { run, evaluate } = page
 const password = randomBytes(12).toString("hex")
 let failed = false
-async function expect(label, command, pattern) {
-  const out = command === null ? await evaluate("document.body.innerText") : await run(command, 1500)
+async function expect(label, command, pattern, secrets) {
+  const out = command === null ? await evaluate("document.body.innerText") : await run(command, 1500, secrets)
   const ok = pattern.test(out)
   console.log(`${ok ? "PASS" : "FAIL"} e2e ui: ${label}${ok ? "" : "  -> " + JSON.stringify(out.slice(-300))}`)
   failed ||= !ok
@@ -16,8 +16,8 @@ async function expect(label, command, pattern) {
 
 try {
   await expect("logged out", null, /Guest mode/)
-  await expect("register", `auth register erin erin@example.com ${password}`, /Registered and logged in/)
-  await expect("create team with spaces", `team create 'Null Pointers' '${password} x'`, /created and joined/)
+  await expect("register", "auth register erin erin@example.com", /Registered and logged in/, [password, password])
+  await expect("create team with spaces", "team create 'Null Pointers'", /created and joined/, [`${password} x`, `${password} x`])
   await expect("header shows identity and team", null, /Signed in: erin · Team: Null Pointers/)
   await expect("challenge list", "challenges", /ret2win/)
   await expect("challenge detail", "challenge ret2win", /websocat/)
@@ -28,8 +28,8 @@ try {
   await expect("leaderboard", "leaderboard", /Null Pointers/)
   await expect("rename", "profile name 'Erin Example'", /updated to 'Erin Example'/)
   await expect("logout", "auth logout", /Logged out/)
-  await expect("wrong password", "auth login erin@example.com wrong-password", /incorrect/i)
-  await expect("login with quoted name", `auth login 'Erin Example' ${password}`, /Logged in/)
+  await expect("wrong password", "auth login erin@example.com", /incorrect/i, ["wrong-password"])
+  await expect("login with quoted name", "auth login 'Erin Example'", /Logged in/, [password])
   await expect("team show", "team show", /Members: Erin Example/)
   await expect("password never shown", null, new RegExp(`^(?![\\s\\S]*${password})`))
   const stored = await evaluate("JSON.stringify(localStorage)")

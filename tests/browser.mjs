@@ -45,10 +45,16 @@ export async function openTerminal(url) {
     exceptions,
     type,
     key,
-    // Runs a command, waits for the prompt to return, and gives back the new output.
-    async run(command, settle = 600) {
+    // Runs a command, answering any password prompts with `secrets`, waits for the
+    // prompt to return, and gives back the new output.
+    async run(command, settle = 600, secrets = []) {
       await type(command)
       await key("Enter", 13)
+      for (const secret of secrets) {
+        for (let i = 0; i < 100 && !(await evaluate(`!!document.querySelector('input[type="password"]')`)); i++) await sleep(100)
+        await type(secret)
+        await key("Enter", 13)
+      }
       await sleep(settle)
       for (let i = 0; i < 100 && !(await evaluate(`!!document.querySelector("input")`)); i++) await sleep(200)
       const all = await evaluate(`document.querySelector("section").innerText`)

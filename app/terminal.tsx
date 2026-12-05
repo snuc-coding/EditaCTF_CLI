@@ -76,6 +76,9 @@ export default function Terminal() {
   const [history, setHistory] = useState<TerminalLine[]>([{ type: "system", text: WELCOME }])
   const [input, setInput] = useState("")
   const [pending, setPending] = useState(false)
+  // Set while a running command waits for a password
+  const [secretPrompt, setSecretPrompt] = useState<{ label: string; resolve: (value: string | null) => void } | null>(null)
+  const [secret, setSecret] = useState("")
   const [cwd, setCwd] = useLocalStorage<string[]>("edita-ctf:cwd", [])
   const [fsRoot, setFsRoot] = useState<FsNode | null>(null)
   // Cache for file contents: { [path]: content }
@@ -241,7 +244,7 @@ export default function Terminal() {
     try {
       const teams = await ctfd.teams()
       if (format?.includes("--json")) return JSON.stringify({ teams })
-      if (teams.length === 0) return "No teams created yet!\n\nCreate a team: team create <name> <password>"
+      if (teams.length === 0) return "No teams created yet!\n\nCreate a team: team create <name>"
       return createTable(
         ["Team", "Score"],
         teams.map((t) => [t.name, t.score === null ? "-" : String(t.score)]),
@@ -401,8 +404,8 @@ export default function Terminal() {
 
   const doSubmit = useCallback(
     async (c: ChallengeMeta, flag: string) => {
-      if (!account) return "Log in to submit flags: auth login <name-or-email> <password>"
-      if (!account.team) return "Join a team to submit flags: team create <name> <password>  or  team join <name> <password>"
+      if (!account) return "Log in to submit flags: auth login <name-or-email>"
+      if (!account.team) return "Join a team to submit flags: team create <name>  or  team join <name>"
       try {
         const { status, message } = await ctfd.attempt(c.ctfdId, flag)
         if (status === "correct") {
@@ -465,13 +468,49 @@ export default function Terminal() {
     }
   }, [challenges, fsRoot, searchParams, initialNavDone, doChallenge, setCwd])
 
+  // Resolves to null if the user cancels or enters nothing.
+  const askPassword = useCallback(
+    (label: string) => new Promise<string | null>((resolve) => setSecretPrompt({ label, resolve })),
+    [],
+  )
+
+  // For passwords being set: ask twice, since a typo cannot be seen.
+  const askNewPassword = useCallback(
+    async (label: string) => {
+      const first = await askPassword(`${label}:`)
+      if (first === null) return { error: "cancelled" }
+      const second = await askPassword(`Confirm ${label.toLowerCase()}:`)
+      if (second === null) return { error: "cancelled" }
+      return first === second ? { password: first } : { error: "passwords do not match" }
+    },
+    [askPassword],
+  )
+
+  const answerSecret = (value: string | null) => {
+    if (!secretPrompt) return
+    // A fixed-width mask, so the length is not shown either
+    setHistory((h) => [...h, { type: "input", text: `${secretPrompt.label} ${value ? "********" : "^C"}` }])
+    setSecret("")
+    setSecretPrompt(null)
+    secretPrompt.resolve(value || null)
+  }
+
+  const handleSecretKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      answerSecret(secret)
+    } else if (e.key === "Escape" || (e.key === "c" && e.ctrlKey)) {
+      e.preventDefault()
+      answerSecret(null)
+    }
+  }
+
   // Team management
   const doTeam = useCallback(
-    async (action?: string, name?: string, password?: string) => {
+    async (action?: string, name?: string) => {
       if (!account) return "team: please 'auth login' first."
       if (!action || action === "show") {
         const team = account.team
-        if (!team) return "You are not on a team.\n\n  team create <name> <password>\n  team join <name> <password>"
+        if (!team) return "You are not on a team.\n\n  team create <name>\n  team join <name>"
         return [
           `Team: ${team.name}`,
           `Score: ${team.score ?? "-"}`,
@@ -480,8 +519,18 @@ export default function Terminal() {
         ].join("\n")
       }
       if (action !== "create" && action !== "join") return `team: unknown action '${action}'`
-      if (!name || !password) return `team ${action}: usage: team ${action} <name> <password>`
+      if (!name) return `team ${action}: usage: team ${action} <name>`
       if (account.team) return `team ${action}: you are already on team '${account.team.name}'`
+      let password: string
+      if (action === "create") {
+        const answer = await askNewPassword("Team password")
+        if (answer.password === undefined) return `team create: ${answer.error}`
+        password = answer.password
+      } else {
+        const answer = await askPassword("Team password:")
+        if (answer === null) return "team join: cancelled"
+        password = answer
+      }
       try {
         await (action === "create" ? ctfd.createTeam(name, password) : ctfd.joinTeam(name, password))
       } catch (e) {
@@ -490,7 +539,7 @@ export default function Terminal() {
       await refreshAll()
       return action === "create" ? `Team '${name}' created and joined!` : `Joined team '${name}'!`
     },
-    [account, refreshAll],
+    [account, refreshAll, askPassword, askNewPassword],
   )
 
   // Profile management (display name)
@@ -524,15 +573,19 @@ export default function Terminal() {
     async (action: string, ...args: (string | undefined)[]) => {
       try {
         if (action === "register") {
-          const [name, email, password] = args
-          if (!name || !email || !password) return "auth register: usage: auth register <name> <email> <password>"
-          await ctfd.register(name, email, password)
+          const [name, email] = args
+          if (!name || !email) return "auth register: usage: auth register <name> <email>"
+          const answer = await askNewPassword("Password")
+          if (answer.password === undefined) return `auth register: ${answer.error}`
+          await ctfd.register(name, email, answer.password)
           await refreshAll()
-          return "Registered and logged in. Next: team create <name> <password>  or  team join <name> <password>"
+          return "Registered and logged in. Next: team create <name>  or  team join <name>"
         }
         if (action === "login") {
-          const [who, password] = args
-          if (!who || !password) return "auth login: usage: auth login <name-or-email> <password>"
+          const [who] = args
+          if (!who) return "auth login: usage: auth login <name-or-email>"
+          const password = await askPassword("Password:")
+          if (password === null) return "auth login: cancelled"
           await ctfd.login(who, password)
           await refreshAll()
           return "Logged in."
@@ -551,7 +604,7 @@ export default function Terminal() {
       }
       return "auth: unknown action. Use: auth register|login|logout|me"
     },
-    [account, teamName, refreshAll],
+    [account, teamName, refreshAll, askPassword, askNewPassword],
   )
 
   const doExport = useCallback(() => {
@@ -849,10 +902,28 @@ export default function Terminal() {
                 </div>
               )
             })}
-            {!pending ? (
+            {secretPrompt ? (
+              <div className="flex items-center gap-2">
+                <span className="text-emerald-400">{secretPrompt.label}</span>
+                <input
+                  key="secret"
+                  ref={inputRef}
+                  type="password"
+                  aria-label={secretPrompt.label}
+                  autoComplete="off"
+                  className="flex-1 bg-transparent outline-none border-none text-emerald-100 placeholder:text-emerald-700 caret-emerald-400"
+                  value={secret}
+                  onChange={(e) => setSecret(e.target.value)}
+                  onKeyDown={handleSecretKeyDown}
+                  placeholder="Enter to submit, Esc to cancel"
+                  autoFocus
+                />
+              </div>
+            ) : !pending ? (
               <div className="flex items-center gap-2">
                 <span className="text-emerald-400">{prompt}</span>
                 <input
+                  key="command"
                   ref={inputRef}
                   aria-label="Terminal input"
                   className="flex-1 bg-transparent outline-none border-none text-emerald-100 placeholder:text-emerald-700 caret-emerald-400"
@@ -874,8 +945,8 @@ export default function Terminal() {
             {account
               ? account.team
                 ? "Ready to compete! Use challenge <challenge-id> -s editaCTF{flag} to submit"
-                : "Create or join a team to compete: team create <name> <password>"
-              : "Register with 'auth register <name> <email> <password>' to start competing."}
+                : "Create or join a team to compete: team create <name>"
+              : "Register with 'auth register <name> <email>' to start competing."}
           </footer>
         </div>
       </div>

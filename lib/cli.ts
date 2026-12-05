@@ -21,9 +21,9 @@ export type CliContext = {
   doLeaderboard?: (format?: string) => Promise<string>;
   doTeams?: (format?: string) => Promise<string>;
   doReload?: () => Promise<string>;
-  doTeam?: (action?: string, a?: string, b?: string) => Promise<string>;
+  doTeam?: (action?: string, name?: string) => Promise<string>;
   doProfile?: (action?: string, ...rest: string[]) => Promise<string>;
-  doAuth?: (action: string, a?: string, b?: string, c?: string) => Promise<string>;
+  doAuth?: (action: string, a?: string, b?: string) => Promise<string>;
 };
 
 // Command Factories
@@ -261,11 +261,10 @@ const makeTeamCommand: CommandFactory = function(ctx) {
     description: 'Create and join a new team',
     args: {
       name: positional({ type: string, description: 'Team name', displayName: 'name' }),
-      password: positional({ type: string, description: 'Team password', displayName: 'password' }),
     },
-    handler: async function(args: { name: string; password: string }) {
+    handler: async function(args: { name: string }) {
       if (!ctx.doTeam) return 'team: not implemented';
-      return await ctx.doTeam('create', args.name, args.password);
+      return await ctx.doTeam('create', args.name);
     },
   });
 
@@ -274,11 +273,10 @@ const makeTeamCommand: CommandFactory = function(ctx) {
     description: 'Join an existing team',
     args: {
       name: positional({ type: string, description: 'Team name', displayName: 'name' }),
-      password: positional({ type: string, description: 'Team password', displayName: 'password' }),
     },
-    handler: async function(args: { name: string; password: string }) {
+    handler: async function(args: { name: string }) {
       if (!ctx.doTeam) return 'team: not implemented';
-      return await ctx.doTeam('join', args.name, args.password);
+      return await ctx.doTeam('join', args.name);
     },
   });
 
@@ -336,11 +334,10 @@ const makeAuthCommand: CommandFactory = function(ctx) {
     args: {
       name: positional({ type: string, description: 'Username (no spaces)', displayName: 'name' }),
       email: positional({ type: string, description: 'Email address', displayName: 'email' }),
-      password: positional({ type: string, description: 'Password', displayName: 'password' }),
     },
-    handler: async function(args: { name: string; email: string; password: string }) {
+    handler: async function(args: { name: string; email: string }) {
       if (!ctx.doAuth) return 'auth: not implemented';
-      return await ctx.doAuth('register', args.name, args.email, args.password);
+      return await ctx.doAuth('register', args.name, args.email);
     },
   });
 
@@ -349,11 +346,10 @@ const makeAuthCommand: CommandFactory = function(ctx) {
     description: 'Login to your account',
     args: {
       email: positional({ type: string, description: 'Username or email', displayName: 'name-or-email' }),
-      password: positional({ type: string, description: 'Password', displayName: 'password' }),
     },
-    handler: async function(args: { email: string; password: string }) {
+    handler: async function(args: { email: string }) {
       if (!ctx.doAuth) return 'auth: not implemented';
-      return await ctx.doAuth('login', args.email, args.password);
+      return await ctx.doAuth('login', args.email);
     },
   });
 
@@ -423,7 +419,7 @@ function formatCommandList(ctx: CliContext): string {
     const desc = entry.description || 'No description available.';
     lines.push(`  ${entry.name.padEnd(widest)}  ${desc}`);
   }
-  lines.push('', "Use 'help <command>' for detailed info.", 'Quote arguments that contain spaces: team create "Null Pointers" \'my password\'');
+  lines.push('', "Use 'help <command>' for detailed info.", 'Quote arguments that contain spaces: team create "Null Pointers"', 'Passwords are asked for after you press Enter.');
   return lines.join('\n');
 }
 
@@ -490,11 +486,12 @@ export async function runCli(raw: string, ctx: CliContext): Promise<string> {
   if (!factory) return `${cmdName}: command not found`;
   const cmd = factory(ctx);
 
-  // Refuse extra words instead of silently dropping the end of an unquoted value.
-  const maxArgs: Record<string, number> = { 'auth register': 4, 'auth login': 3, 'team create': 3, 'team join': 3 };
+  // Refuse extra words instead of silently dropping them: an unquoted name, or a
+  // password typed on the command line.
+  const maxArgs: Record<string, number> = { 'auth register': 3, 'auth login': 2, 'team create': 2, 'team join': 2 };
   const limit = maxArgs[`${cmdName} ${args[0]}`];
   if (limit !== undefined && args.length > limit) {
-    return `${cmdName} ${args[0]}: too many arguments. Quote values that contain spaces, like "two words".`;
+    return `${cmdName} ${args[0]}: too many arguments. Leave the password out (you will be asked for it) and quote names with spaces, like "two words".`;
   }
 
   let argObj: any = {};
@@ -558,9 +555,9 @@ export async function runCli(raw: string, ctx: CliContext): Promise<string> {
     // Subcommand: team <subcommand> [args]
     const subCmd = args[0];
     if (subCmd === 'create') {
-      argObj = { command: 'create', args: { name: args[1], password: args[2] } };
+      argObj = { command: 'create', args: { name: args[1] } };
     } else if (subCmd === 'join') {
-      argObj = { command: 'join', args: { name: args[1], password: args[2] } };
+      argObj = { command: 'join', args: { name: args[1] } };
     } else if (subCmd === 'show' || !subCmd) {
       argObj = { command: 'show', args: {} };
     } else {
@@ -582,9 +579,9 @@ export async function runCli(raw: string, ctx: CliContext): Promise<string> {
     // Subcommand: auth <subcommand> [args]
     const subCmd = args[0];
     if (subCmd === 'register') {
-      argObj = { command: 'register', args: { name: args[1], email: args[2], password: args[3] } };
+      argObj = { command: 'register', args: { name: args[1], email: args[2] } };
     } else if (subCmd === 'login') {
-      argObj = { command: 'login', args: { email: args[1], password: args[2] } };
+      argObj = { command: 'login', args: { email: args[1] } };
     } else if (subCmd === 'logout') {
       argObj = { command: 'logout', args: {} };
     } else if (subCmd === 'me') {

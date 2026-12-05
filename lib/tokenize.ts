@@ -1,5 +1,5 @@
 // Command line splitting with quoted arguments.
-//   team create "Null Pointers" 'correct horse'
+//   auth register "Ada Lovelace" ada@example.com
 // A single or double quote only opens at the start of an argument or right after
 // '=', so apostrophes in names and quotes inside a flag stay literal. Inside
 // quotes, a backslash escapes the surrounding quote character or a backslash.
@@ -35,7 +35,8 @@ export function quoteArg(value: string, close = true): string {
   return `"${value.replace(/[\\"]/g, "\\$&")}${close ? '"' : ""}`
 }
 
-// Index of the password argument in commands that take one.
+// Passwords are prompted for, but one may still be typed on the command line out
+// of habit. This is the index where it would be.
 function passwordIndex(words: string[]): number | null {
   const [cmd, sub] = words
   if (cmd === "auth" && sub === "register") return 4
@@ -44,14 +45,14 @@ function passwordIndex(words: string[]): number | null {
   return null
 }
 
-export function isSecretCommand(line: string): boolean {
-  return passwordIndex(tokenize(line).tokens.map((t) => t.value)) !== null
-}
-
 // Hides the password and anything typed after it.
 export function maskSecret(line: string): string {
   const { tokens } = tokenize(line)
   const index = passwordIndex(tokens.map((t) => t.value))
   if (index === null || !tokens[index]) return line
   return line.slice(0, tokens[index].start) + "********"
+}
+
+export function isSecretCommand(line: string): boolean {
+  return maskSecret(line) !== line
 }
