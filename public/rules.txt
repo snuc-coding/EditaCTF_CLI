@@ -1,0 +1,10 @@
+EditaCTF Rules
+----------------
+1. Be respectful. No harassment or abuse.
+2. No sharing flags, brute force against infrastructure, or attacking other teams.
+3. Automated scanning of the platform is prohibited.
+4. One account per participant; create or join a team with 'team create' or 'team join'.
+5. Flag format: editaCTF{...} unless stated otherwise.
+6. Have fun and learn!
+
+Contact organizers for issues.

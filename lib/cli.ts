@@ -7,7 +7,7 @@ type CommandFactory = (ctx: CliContext) => ReturnType<Command>;
 export type CliContext = {
   doDate?: () => string;
   doLs: (target?: string) => string;
-  doChallenge?: (id?: string, opts?: { hint?: boolean; submit?: string }) => Promise<string>;
+  doChallenge?: (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean }) => Promise<string>;
   doChallenges?: (opts: { filter?: string; all?: boolean; help?: boolean; json?: boolean }) => string;
   doClear?: () => string;
   doCd?: (target?: string) => string;
@@ -60,11 +60,12 @@ const makeChallengeCommand: CommandFactory = function(ctx) {
     args: {
         hint: flag({ long: 'hint', short: 'h', description: 'Request a hint for the challenge' }),
         submit: option({ type: string, long: 'submit', short: 's', description: 'Submit a flag for the challenge' }),
+        unlock: flag({ long: 'unlock', description: 'With --hint, spend points on locked hints' }),
         id: positional({ type: string, description: 'Challenge ID', displayName: 'id' }),
     },
-    handler: async function(args: { id: string; hint: boolean; submit?: string }) {
+    handler: async function(args: { id: string; hint: boolean; submit?: string; unlock?: boolean }) {
       if (!ctx.doChallenge) return 'Challenge logic not implemented.';
-      return await ctx.doChallenge(args.id, { hint: args.hint, submit: args.submit });
+      return await ctx.doChallenge(args.id, { hint: args.hint, submit: args.submit, unlock: args.unlock });
     },
   });
 };
@@ -526,6 +527,7 @@ export async function runCli(raw: string, ctx: CliContext): Promise<string> {
       id: challengeId,
       hint: args.includes('--hint') || args.includes('-i'),
       submit: submitValue,
+      unlock: args.includes('--unlock'),
     };
   } else if (cmdName === 'challenges') {
     argObj = {

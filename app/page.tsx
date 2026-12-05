@@ -6,12 +6,18 @@ import { useCallback, useEffect, useMemo, useRef, useState, Suspense } from "rea
 import { useSearchParams } from "next/navigation"
 import { getSupabaseClient } from "@/lib/supabase/client"
 import { runCli, type CliContext, COMMANDS } from "@/lib/cli"
+import { createCtfd, type ChallengeDetail } from "@/lib/ctfd"
+import { buildFs } from "@/lib/fs"
+import { renderLine } from "@/lib/render"
 import { table } from "table"
 
-import type { FsNode, ChallengeMeta, LeaderboardRow, TeamsRow, TerminalLine } from "@/app/types"
+import type { FsNode, ChallengeMeta, TerminalLine } from "@/app/types"
 
 const WELCOME = ["Welcome to EditaCTF!", "Type 'help' to see available commands.", ""].join("\n")
 const DEFAULT_HOST = "EditaCTF"
+const ctfd = createCtfd()
+
+const errorText = (e: unknown) => (e instanceof Error ? e.message : "unknown error")
 
 // Helper function to create tabulated output
 function createTable(headers: string[], rows: string[][]): string {
@@ -87,8 +93,7 @@ function CTFTerminal() {
   // Cache for file contents: { [path]: content }
   const [fileCache, setFileCache] = useState<Record<string, string>>({})
   const [challenges, setChallenges] = useState<ChallengeMeta[]>([])
-  // Bundle cache for challenge details and hints: { [id]: { challenge, hint } }
-  const [challengeBundleCache, setChallengeBundleCache] = useState<Record<string, { challenge: any; hint: string | null }>>({})
+  const [detailCache, setDetailCache] = useState<Record<string, ChallengeDetail>>({})
   const termEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const [cmdHistory, setCmdHistory] = useLocalStorage<string[]>("edita-ctf:cmd-history", [])
@@ -121,16 +126,16 @@ function CTFTerminal() {
   const [localScore, setLocalScore] = useState<number>(0)
 
   const reloadData = useCallback(async () => {
+    setDetailCache({})
+    setFileCache({})
     try {
-      // Invalidate challenge bundle cache on reload
-      setChallengeBundleCache({})
-      const [fsRes, chRes] = await Promise.all([fetch("/api/fs"), fetch("/api/challenges")])
-      const fsData = (await fsRes.json()) as FsNode
-      const chData = (await chRes.json()) as { challenges: ChallengeMeta[] }
-      setFsRoot(fsData)
-      setChallenges(chData.challenges)
-    } catch {
-      setHistory((h) => [...h, { type: "system", text: "Failed to load CTF data. Try refreshing." }])
+      const list = await ctfd.listChallenges()
+      setChallenges(list)
+      setFsRoot(buildFs(list))
+    } catch (e) {
+      setChallenges([])
+      setFsRoot(buildFs([]))
+      setHistory((h) => [...h, { type: "system", text: `Challenges unavailable: ${errorText(e)}` }])
     }
   }, [])
 
@@ -200,23 +205,6 @@ function CTFTerminal() {
   useEffect(() => {
     fetchSummary()
   }, [fetchSummary, session?.access_token])
-
-  // Realtime hint for leaderboard changes
-  useEffect(() => {
-    if (!supabase) return
-    const channel = supabase
-      .channel("live-leaderboard")
-      .on("postgres_changes", { event: "*", schema: "public", table: "solves" }, () => {
-        setHistory((h) => [...h, { type: "system", text: "Leaderboard updated (realtime)." }])
-        // Invalidate challenge bundle cache on live update
-        setChallengeBundleCache({})
-        fetchSummary()
-      })
-      .subscribe()
-    return () => {
-      supabase.removeChannel(channel)
-    }
-  }, [supabase, fetchSummary])
 
   const currentTeam = summary?.team ?? "guest"
   const displayIdentity = session ? summary?.displayName || session.user_email : "guest"
@@ -307,83 +295,6 @@ function CTFTerminal() {
     [fsRoot, resolvePath],
   )
 
-  // Lazy fetch and cache file content
-  const fetchFileContent = useCallback(async (node: FsNode, forceRefresh = false): Promise<string> => {
-    if (!node.path) return `cat: ${node.name}: Invalid path`
-    // Use cache unless forceRefresh
-    if (!forceRefresh && fileCache[node.path]) return fileCache[node.path]
-
-    // Client-side generation for README.md in /challenges/*/*
-    if (node.name === "README.md" && node.path.startsWith("/challenges/")) {
-      const parts = node.path.split("/")
-      const category = parts[2]
-      const id = parts[3]
-      const challenge = challenges.find((c) => c.id === id && c.category === category)
-      if (challenge) {
-        const content = [
-          `# ${challenge.name}`,
-          ``,
-          `ID: ${challenge.id}`,
-          `Category: ${challenge.category}`,
-          `Points: ${challenge.points}`,
-          `Difficulty: ${challenge.difficulty}`,
-          `Daily: ${challenge.daily ? "yes" : "no"}`,
-          ``,
-          `Use 'challenge ${challenge.id}' to view full details and files.`,
-          `Use 'challenge ${challenge.id} -i' to reveal a hint.`,
-          `Submit with: challenge ${challenge.id} -s editaCTF{your_flag_here}`,
-        ].join("\n")
-        setFileCache((cache) => ({ ...cache, [node.path]: content }))
-        return content
-      }
-    }
-
-    // Prefer API fetch for all other files
-    const res = await fetch(`/api/fs?path=${encodeURIComponent(node.path)}`)
-    if (!res.ok) return `cat: ${node.name}: Failed to fetch content`
-    const data = await res.json()
-    if (typeof data.content === "string") {
-      setFileCache((cache) => ({ ...cache, [node.path]: data.content }))
-      return data.content
-    }
-    // If no content, fallback to sourceUrl if present
-    if (node.sourceUrl) {
-      const res2 = await fetch(node.sourceUrl)
-      const isText = node.mime?.startsWith("text/") || node.sourceUrl.endsWith(".txt") || node.sourceUrl.endsWith(".md")
-      if (isText) {
-        const txt = await res2.text()
-        setFileCache((cache) => ({ ...cache, [node.path]: txt }))
-        return txt
-      }
-      const json = await res2.json()
-      const txt = JSON.stringify(json, null, 2)
-      setFileCache((cache) => ({ ...cache, [node.path]: txt }))
-      return txt
-    }
-    return `cat: ${node.name}: No content`
-  }, [fileCache, challenges])
-
-  const doCat = useCallback(
-    async (target?: string, opts?: { refresh?: boolean }) => {
-      if (!target) return "cat: missing file operand"
-      if (!fsRoot) return "Filesystem not loaded."
-      const path = resolvePath(target)
-      const node = findNode(fsRoot, path)
-      if (!node) return `cat: ${target}: No such file or directory`
-      if (node.type !== "file") return `cat: ${target}: Is a directory`
-      try {
-        const txt = await fetchFileContent(node, opts?.refresh)
-        return txt
-      } catch {
-        return `cat: ${target}: Failed to read file`
-      }
-    },
-    [fsRoot, resolvePath, fetchFileContent],
-  )
-  // Example: add a command to refresh file content (live update)
-  // Usage: cat <file> --refresh
-  // Already supported via doCat(target, { refresh: true })
-
   const doClear = useCallback(() => {
     setHistory([])
     return ""
@@ -391,79 +302,39 @@ function CTFTerminal() {
 
   const doDate = useCallback(() => new Date().toString(), [])
 
-  const doOpen = useCallback(async (target?: string) => doCat(target), [doCat])
-
   const doPwd = useCallback(() => joinPath(cwd), [cwd])
 
   const doRules = useCallback(async () => {
-    const res = await fetch("/api/rules")
-    const txt = await res.text()
-    return txt
+    const res = await fetch("/rules.txt")
+    return res.ok ? await res.text() : "rules: unavailable"
   }, [])
 
   const doLeaderboard = useCallback(async (format?: string) => {
-    const res = await fetch("/api/leaderboard")
-    const data = (await res.json()) as { leaderboard: LeaderboardRow[]; updatedAt: string }
-
-    // Check for --json flag
-    if (format?.includes("--json")) {
-      return JSON.stringify(data)
+    try {
+      const leaderboard = await ctfd.leaderboard()
+      if (format?.includes("--json")) return JSON.stringify({ leaderboard })
+      if (leaderboard.length === 0) return "No teams on the leaderboard yet!"
+      return createTable(
+        ["Rank", "Team", "Score"],
+        leaderboard.map((r) => [String(r.rank), r.team, String(r.score)]),
+      )
+    } catch (e) {
+      return `leaderboard: ${errorText(e)}`
     }
-
-    if (data.leaderboard.length === 0) {
-      return [
-        "No teams on the leaderboard yet!",
-        "",
-        "Teams appear here when they:",
-        "• Have members with display names set",
-        "• Create or join a real team (not individual)",
-        "• Solve at least one challenge",
-        "",
-        "Get started: auth register → profile name → team create",
-      ].join("\n")
-    }
-
-    const headers = ["Rank", "Team", "Score", "Solves"]
-    const rows = data.leaderboard.map((r) => [
-      String(r.rank),
-      r.team,
-      String(r.score),
-      String(r.solves)
-    ])
-
-    const output = createTable(headers, rows)
-    return output + `\n\nUpdated: ${data.updatedAt}`
   }, [])
 
   const doTeams = useCallback(async (format?: string) => {
-    const res = await fetch("/api/teams")
-    const data = (await res.json()) as { teams: TeamsRow[]; updatedAt: string }
-
-    // Check for --json flag
-    if (format?.includes("--json")) {
-      return JSON.stringify(data)
+    try {
+      const teams = await ctfd.teams()
+      if (format?.includes("--json")) return JSON.stringify({ teams })
+      if (teams.length === 0) return "No teams created yet!\n\nCreate a team: team create <name> <password>"
+      return createTable(
+        ["Team", "Score"],
+        teams.map((t) => [t.name, t.score === null ? "-" : String(t.score)]),
+      )
+    } catch (e) {
+      return `teams: ${errorText(e)}`
     }
-
-    if (data.teams.length === 0) {
-      return [
-        "No teams created yet!",
-        "",
-        "Create a team: team create <name> <password>",
-        "Join a team: team join <name> <password>",
-        "",
-        "Teams only appear here when they have members with display names.",
-      ].join("\n")
-    }
-
-    const headers = ["Team", "Members", "Score"]
-    const rows = data.teams.map((t) => [
-      t.name,
-      String(t.members),
-      String(t.score)
-    ])
-
-    const output = createTable(headers, rows)
-    return output + `\n\nUpdated: ${data.updatedAt}`
   }, [])
 
   const doChallenges = useCallback(
@@ -519,15 +390,108 @@ function CTFTerminal() {
     [challenges],
   )
 
-  // Unified fetch for challenge detail and hint
-  const fetchChallengeBundle = useCallback(async (challengeId: string, forceRefresh = false) => {
-    if (!forceRefresh && challengeBundleCache[challengeId]) return challengeBundleCache[challengeId]
-    const res = await fetch(`/api/challenges?id=${encodeURIComponent(challengeId)}`)
-    if (res.status === 404) return null
-    const data = await res.json()
-    setChallengeBundleCache((s) => ({ ...s, [challengeId]: { challenge: data.challenge, hint: data.hint ?? null } }))
-    return { challenge: data.challenge, hint: data.hint ?? null }
-  }, [challengeBundleCache])
+  const fetchDetail = useCallback(
+    async (c: ChallengeMeta, forceRefresh = false) => {
+      if (!forceRefresh && detailCache[c.id]) return detailCache[c.id]
+      const detail = await ctfd.getChallenge(c.ctfdId)
+      setDetailCache((cache) => ({ ...cache, [c.id]: detail }))
+      return detail
+    },
+    [detailCache],
+  )
+
+  const formatDetail = useCallback((c: ChallengeMeta, d: ChallengeDetail) => {
+    return [
+      `ID: ${c.id}`,
+      `Name: ${d.name}`,
+      `Category: ${d.category}    Points: ${d.points}    Difficulty: ${c.difficulty}`,
+      "",
+      "Description:",
+      d.description,
+      ...(d.connectionInfo ? ["", "Connect:", d.connectionInfo] : []),
+      "",
+      "Files:",
+      ...(d.files.length ? d.files.map((f) => ` - ${f}`) : [" (none)"]),
+      "",
+      `Hints: ${d.hints.length ? `${d.hints.length} (challenge ${c.id} -i)` : "none"}`,
+      `Submit: challenge ${c.id} -s editaCTF{flag}`,
+    ].join("\n")
+  }, [])
+
+  // Free hints are unlocked on request; paid ones need an explicit --unlock.
+  const showHints = useCallback(
+    async (c: ChallengeMeta, spend: boolean) => {
+      const { hints } = await fetchDetail(c, true)
+      if (!hints.length) return `No hint available for ${c.id}`
+      const lines: string[] = []
+      for (const [i, hint] of hints.entries()) {
+        let content = hint.content ?? (await ctfd.readHint(hint.id))
+        if (content === null && (hint.cost === 0 || spend)) {
+          await ctfd.unlockHint(hint.id)
+          content = await ctfd.readHint(hint.id)
+        }
+        lines.push(
+          content !== null
+            ? `Hint ${i + 1}: ${content}`
+            : `Hint ${i + 1}: locked, costs ${hint.cost} points. Run 'challenge ${c.id} -i --unlock' to buy all locked hints.`,
+        )
+      }
+      return lines.join("\n")
+    },
+    [fetchDetail],
+  )
+
+  // Contents of the virtual files; only fetched data that rarely changes is cached.
+  const fetchFileContent = useCallback(
+    async (node: FsNode, forceRefresh = false): Promise<string> => {
+      const source = node.source
+      if (!source) return `cat: ${node.name}: No content`
+      if (source.kind === "rules") return doRules()
+      if (source.kind === "leaderboard") return doLeaderboard("--json")
+      if (source.kind === "teams") return doTeams("--json")
+      const c = challenges.find((x) => x.id === source.id)
+      if (!c) return `cat: ${node.name}: No such challenge`
+      if (source.kind === "hints") return `Run 'challenge ${c.id} -i' to reveal hints.`
+      if (source.kind === "challenge") return formatDetail(c, await fetchDetail(c, forceRefresh))
+      return [
+        `# ${c.name}`,
+        "",
+        `ID: ${c.id}`,
+        `Category: ${c.category}`,
+        `Points: ${c.points}`,
+        `Difficulty: ${c.difficulty}`,
+        `Daily: ${c.daily ? "yes" : "no"}`,
+        "",
+        `Use 'challenge ${c.id}' to view full details and files.`,
+        `Use 'challenge ${c.id} -i' to reveal a hint.`,
+        `Submit with: challenge ${c.id} -s editaCTF{your_flag_here}`,
+      ].join("\n")
+    },
+    [challenges, doRules, doLeaderboard, doTeams, fetchDetail, formatDetail],
+  )
+
+  const doCat = useCallback(
+    async (target?: string, opts?: { refresh?: boolean }) => {
+      if (!target) return "cat: missing file operand"
+      if (!fsRoot) return "Filesystem not loaded."
+      const path = resolvePath(target)
+      const node = findNode(fsRoot, path)
+      if (!node) return `cat: ${target}: No such file or directory`
+      if (node.type !== "file") return `cat: ${target}: Is a directory`
+      try {
+        const txt = await fetchFileContent(node, opts?.refresh)
+        return txt
+      } catch {
+        return `cat: ${target}: Failed to read file`
+      }
+    },
+    [fsRoot, resolvePath, fetchFileContent],
+  )
+  // Example: add a command to refresh file content (live update)
+  // Usage: cat <file> --refresh
+  // Already supported via doCat(target, { refresh: true })
+
+  const doOpen = useCallback(async (target?: string) => doCat(target), [doCat])
 
   const doSubmit = useCallback(
     async (id?: string, flag?: string) => {
@@ -581,41 +545,21 @@ function CTFTerminal() {
     [session, fetchSummary, summary?.displayName],
   )
 
-  const doChallenge = useCallback(async (id?: string, opts?: { hint?: boolean; submit?: string }) => {
-    if (!id) return "challenge: missing challenge id"
-
-    const bundle = await fetchChallengeBundle(id)
-    if (!bundle || !bundle.challenge) return `challenge: '${id}' not found`
-
-    // Handle hint flag
-    if (opts?.hint) {
-      if (bundle.hint) return `Hint for ${id}: ${bundle.hint}`
-      return `No hint available for ${id}`
-    }
-
-    // Handle submit flag
-    if (opts?.submit) {
-      return await doSubmit(id, opts.submit)
-    }
-
-    // Default: show challenge details
-    const c = bundle.challenge
-    const lines = [
-      `ID: ${c.id}`,
-      `Name: ${c.name}`,
-      `Category: ${c.category}    Points: ${c.points}    Difficulty: ${c.difficulty}`,
-      "",
-      "Description:",
-      c.description,
-      "",
-      "Files:",
-      ...(c.files?.length ? c.files.map((f: string) => ` - ${f}`) : [" (none)"]),
-      "",
-      "Submit: challenge " + id + " --submit editaCTF{flag}",
-      "   or:  challenge " + id + " -s editaCTF{flag}",
-    ]
-    return lines.join("\n")
-  }, [fetchChallengeBundle, doSubmit])
+  const doChallenge = useCallback(
+    async (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean }) => {
+      if (!id) return "challenge: missing challenge id"
+      const c = challenges.find((x) => x.id === id)
+      if (!c) return `challenge: '${id}' not found`
+      if (opts?.submit) return await doSubmit(id, opts.submit)
+      try {
+        if (opts?.hint) return await showHints(c, Boolean(opts.unlock))
+        return formatDetail(c, await fetchDetail(c))
+      } catch (e) {
+        return `challenge: ${errorText(e)}`
+      }
+    },
+    [challenges, doSubmit, showHints, formatDetail, fetchDetail],
+  )
 
   const [initialNavDone, setInitialNavDone] = useState(false)
 
@@ -1121,16 +1065,17 @@ function CTFTerminal() {
             style={{ userSelect: "text", WebkitUserSelect: "text" }}
           >
             {history.map((line, i) => {
-              const isHtml = /<span|&nbsp;/.test(line.text)
               const isTable = /[┌┐└┘├┤┬┴┼─│]/.test(line.text)
               return (
                 <div key={i} className={line.type === "input" ? "text-emerald-300" : "text-emerald-200"}>
-                  {isHtml ? (
-                    <div dangerouslySetInnerHTML={{ __html: line.text }} />
-                  ) : isTable ? (
+                  {isTable ? (
                     <pre className="font-mono whitespace-pre">{line.text}</pre>
                   ) : (
-                    line.text.split("\n").map((t, idx) => <div key={idx}>{t || "\u00A0"}</div>)
+                    line.text.split("\n").map((t, idx) => (
+                      <div key={idx} className="whitespace-pre-wrap break-words">
+                        {t ? renderLine(t) : "\u00A0"}
+                      </div>
+                    ))
                   )}
                 </div>
               )

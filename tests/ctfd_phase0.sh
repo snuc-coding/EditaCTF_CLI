@@ -22,6 +22,8 @@ for i in $(seq 90); do curl -fs -o /dev/null http://127.0.0.1:18000/setup && bre
 echo "ready after ~$((i*2))s"
 podman exec p0-ctfd sh -c 'grep -m1 __version__ /opt/CTFd/CTFd/__init__.py'
 python3 tests/ctfd_phase0.py http://127.0.0.1:18000; rc=$?
+sleep 6   # let the login rate-limit window from the checks above expire
+node tests/ctfd_client.ts http://127.0.0.1:18000 || rc=1
 podman stats --no-stream --format '{{.Name}} mem={{.MemUsage}}' p0-ctfd p0-db p0-redis
 [ $rc -ne 0 ] && podman logs p0-ctfd 2>&1 | tail -20
 exit $rc
