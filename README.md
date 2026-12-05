@@ -11,7 +11,7 @@ Made by EditaCTF :)
 |---|---|
 | `app/`, `lib/` | Static UI. It calls CTFd from the browser, so both must share one origin. |
 | `infra/` | Compose stack: nginx, CTFd, database, nsjail base image and challenges |
-| `challenges/ret2win/` | Example container challenge (dummy flag) |
+| `challenges/`, `tools/` | Dummy challenges, and the script that loads them into CTFd |
 | `tests/` | See below |
 
 ## Build
@@ -80,11 +80,34 @@ Run CTFd in teams mode. For container challenges, put the connection command in
 websocat --binary --ping-interval 30 wss://<site>/pwn/<slug>
 ```
 
+## Dummy challenges
+
+`challenges/*` holds five throwaway challenges for testing a deployment. Their flags are
+public, so remove them before a real event.
+
+| Slug | Kind |
+|---|---|
+| `sanity-check` | flag in the description |
+| `xor-warmup` | crypto, download |
+| `password-check` | reversing, download |
+| `gatekeeper` | pwn, container: overflow into a variable |
+| `ret2win` | pwn, container: overwrite the return address |
+
+```sh
+tools/build-challenges.sh     # only after changing a .c file; commit the dist/ output
+python3 tools/seed.py --url https://<site> --token-file <admin token file>      # add them
+python3 tools/seed.py --url https://<site> --token-file <file> --remove         # remove them
+python3 tests/player.py --url https://<site>   # solve them as a new player (needs websocat)
+```
+
+The container ones also have to be running on the host.
+
 ## Tests
 
 ```sh
 pnpm test                    # command line parsing
 pnpm test:ui                 # browser smoke test of the built site; needs chromium
 bash tests/ctfd_phase0.sh    # throwaway CTFd with Podman; also runs the client checks
-bash tests/e2e.sh            # whole compose stack, browser and exploit included (aarch64)
+bash tests/e2e.sh            # whole compose stack, browser and exploit included
+bash tests/challenges.sh     # seed and solve every dummy challenge on a fresh stack
 ```

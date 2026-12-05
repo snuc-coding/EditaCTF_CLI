@@ -1,0 +1,21 @@
+#include <stdio.h>
+#include <string.h>
+
+/* "opensesame" and the flag, both XORed with 0x21 so `strings` alone is not enough */
+static const unsigned char pw[] = {0x4e,0x51,0x44,0x4f,0x52,0x44,0x52,0x40,0x4c,0x44};
+static const unsigned char out[] = {0x44,0x45,0x48,0x55,0x40,0x62,0x75,0x67,0x5a,0x45,0x54,0x4c,0x4c,0x58,0x7e,0x53,0x44,0x57,0x44,0x53,0x52,0x44,0x45,0x7e,0x48,0x55,0x5c};
+
+int main(void) {
+    char in[64] = {0};
+    printf("password: ");
+    fflush(stdout);
+    if (scanf("%63s", in) != 1 || strlen(in) != sizeof pw) goto no;
+    for (size_t i = 0; i < sizeof pw; i++)
+        if ((unsigned char)(in[i] ^ 0x21) != pw[i]) goto no;
+    for (size_t i = 0; i < sizeof out; i++) putchar(out[i] ^ 0x21);
+    putchar('\n');
+    return 0;
+no:
+    puts("nope");
+    return 1;
+}

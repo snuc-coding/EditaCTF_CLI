@@ -1,0 +1,14 @@
+{
+  "name": "Return to Win",
+  "category": "pwn",
+  "value": 200,
+  "difficulty": "medium",
+  "daily": false,
+  "description": "The program reads more than it has room for. Get it to run win().",
+  "hint": "Find the address of win(), then count the bytes up to the saved return address.",
+  "flag": "editaCTF{local_test_flag_only}",
+  "files": [
+    "dist/chall"
+  ],
+  "container": true
+}

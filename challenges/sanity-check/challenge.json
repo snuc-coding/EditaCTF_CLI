@@ -1,0 +1,11 @@
+{
+  "name": "Sanity Check",
+  "category": "misc",
+  "value": 50,
+  "difficulty": "easy",
+  "daily": true,
+  "description": "Welcome! Submit this flag to check that everything works: editaCTF{dummy_sanity_check}",
+  "hint": "Copy it exactly, braces included.",
+  "flag": "editaCTF{dummy_sanity_check}",
+  "files": []
+}

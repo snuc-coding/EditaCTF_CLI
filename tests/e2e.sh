@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Whole stack through infra/compose.yml with throwaway secrets and volumes, then removed.
 # Needs podman, podman-compose, node, python3, curl, websocat, nm and chromium, and a
-# built UI in out/. Run from the repo root on an aarch64 host.
+# built UI in out/. Run from the repo root.
 set -u
 POL=${POL:+--signature-policy $POL}
 PORT=18081
@@ -28,7 +28,7 @@ trap cleanup EXIT
 for i in docker.io/ctfd/ctfd:3.8.9 docker.io/library/mariadb:10.11 docker.io/library/redis:7-alpine docker.io/library/nginx:stable-alpine; do
   podman image exists $i || podman pull $POL $i > "$work/pull.log" 2>&1 || { cat "$work/pull.log"; exit 1; }
 done
-BUILDAH_FORMAT=docker podman build $POL -t ctf-nsjail-base infra/nsjail-base > "$work/base.log" 2>&1 || { tail "$work/base.log"; exit 1; }
+BUILDAH_FORMAT=docker podman build $POL --build-arg WEBSOCAT_ARCH=$(uname -m) -t ctf-nsjail-base infra/nsjail-base > "$work/base.log" 2>&1 || { tail "$work/base.log"; exit 1; }
 BUILDAH_FORMAT=docker podman build $POL -t chal-ret2win challenges/ret2win > "$work/chal.log" 2>&1 || { tail "$work/chal.log"; exit 1; }
 compose up -d --no-build > "$work/up.log" 2>&1 || { cat "$work/up.log"; exit 1; }
 for i in $(seq 120); do curl -fs -o /dev/null $SITE/setup && break; sleep 2; done
@@ -56,8 +56,7 @@ sleep 6
 node tests/ui_e2e.mjs $SITE/; check "UI end to end" $?
 
 echo "--- challenge through the websocket route"
-id=$(podman create localhost/chal-ret2win); podman cp "$id:/jail/srv/chall" "$work/chall.bin"; podman rm "$id" >/dev/null
-CHALL="$work/chall.bin" bash tests/route.sh | tee "$work/route.log"
+bash tests/route.sh | tee "$work/route.log"
 grep -q "solve via nginx: exit 0" "$work/route.log"; check "exploit solves through nginx" $?
 grep -q "got prompt: 5" "$work/route.log"; check "per-address connection limit" $?
 grep -q "nosuchchal -> 502" "$work/route.log"; check "unknown slug" $?

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Routing and per-IP limit checks against a running compose stack whose SITE_HOST is
 # 127.0.0.1 and which trusts the test peer (see e2e.sh). Run from repo root.
-W=$(nm "${CHALL:-chall.bin}" | awk '$3=="win"{print $1}')
+BIN=${CHALL:-challenges/ret2win/dist/chall}
 websocat -E --binary -H='CF-Connecting-IP: 203.0.113.1' tcp-l:127.0.0.1:18337 ws://127.0.0.1:18081/pwn/ret2win > /dev/null 2>&1 & b=$!
 sleep 1
-timeout 30 python3 challenges/ret2win/solve.py 127.0.0.1 18337 "$W"; echo "solve via nginx: exit $?"
+timeout 30 python3 challenges/ret2win/solve.py 127.0.0.1 18337 "$BIN"; echo "solve via nginx: exit $?"
 python3 - <<'P'
 import socket, time
 def open_one():
