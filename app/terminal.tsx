@@ -908,7 +908,7 @@ export default function Terminal() {
                     setInput(e.target.value)
                   }}
                   onKeyDown={handleKeyDown}
-                  placeholder="type a command or paste editaCTF{flag}"
+                  placeholder="type a command"
                   autoFocus
                 />
               </div>
