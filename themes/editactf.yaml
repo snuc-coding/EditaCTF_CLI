@@ -1,0 +1,21 @@
+system: "base16"
+name: "EditaCTF"
+author: "EditaCTF"
+variant: "dark"
+palette:
+  base00: "#000000" # background
+  base01: "#022c22"
+  base02: "#065f46" # borders
+  base03: "#047857"
+  base04: "#10b981"
+  base05: "#a7f3d0" # text
+  base06: "#d1fae5" # typed input
+  base07: "#ecfdf5"
+  base08: "#f87171"
+  base09: "#fbbf24" # warnings
+  base0A: "#fcd34d" # json files
+  base0B: "#6ee7b7" # prompt, links
+  base0C: "#a7f3d0" # text files
+  base0D: "#34d399" # directories
+  base0E: "#c4b5fd"
+  base0F: "#a16207"

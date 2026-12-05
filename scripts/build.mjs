@@ -4,6 +4,7 @@ import { basename, resolve } from "node:path"
 import tailwind from "@tailwindcss/postcss"
 import * as esbuild from "esbuild"
 import postcss from "postcss"
+import { themesPlugin } from "./themes.mjs"
 
 const serve = process.argv.includes("--serve")
 
@@ -35,7 +36,7 @@ const options = {
   jsx: "automatic",
   minify: !serve,
   metafile: true,
-  plugins: [tailwindPlugin, nodeShims],
+  plugins: [tailwindPlugin, nodeShims, themesPlugin],
   // cmd-ts and its colour library expect a Node-like `process`.
   banner: { js: "var process={env:{},argv:[],platform:'browser'};" },
   define: { "process.env.NODE_ENV": JSON.stringify(serve ? "development" : "production") },

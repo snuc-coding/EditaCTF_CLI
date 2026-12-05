@@ -1,8 +1,29 @@
 @import "tailwindcss";
 
+/* Used until the chosen theme is applied; matches themes/editactf.yaml. */
+:root {
+  --base00: #000000;
+  --base05: #a7f3d0;
+}
+
+/* Where each base16 palette entry goes. Use these as text-term-*, bg-term-*, ... */
+@theme inline {
+  --color-term-bg: var(--base00);
+  --color-term-border: var(--base02);
+  --color-term-fg: var(--base05);
+  --color-term-bright: var(--base06);
+  --color-term-muted: color-mix(in oklab, var(--base05) 82%, var(--base00));
+  --color-term-faint: color-mix(in oklab, var(--base05) 45%, var(--base00));
+  --color-term-accent: var(--base0B);
+  --color-term-warn: var(--base09);
+  --color-term-dir: var(--base0D);
+  --color-term-data: var(--base0A);
+  --color-term-doc: var(--base0C);
+}
+
 /* Minimal base styles for the terminal UI */
 @layer base {
   html, body {
-    @apply bg-black text-emerald-200;
+    @apply bg-term-bg text-term-fg;
   }
 }

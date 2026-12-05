@@ -7,6 +7,7 @@ type CommandFactory = (ctx: CliContext) => ReturnType<Command>;
 
 export type CliContext = {
   doDate?: () => string;
+  doTheme?: (name?: string) => string;
   doLs: (target?: string) => string;
   doChallenge?: (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean }) => Promise<string>;
   doChallenges?: (opts: { filter?: string; all?: boolean; json?: boolean }) => string;
@@ -378,6 +379,20 @@ const makeAuthCommand: CommandFactory = function(ctx) {
   });
 };
 
+const makeThemeCommand: CommandFactory = function(ctx) {
+  return command({
+    name: 'theme',
+    description: 'List or change colour themes',
+    args: {
+      name: positional({ type: optionalString(string), description: 'Theme to switch to', displayName: 'name' }),
+    },
+    handler: function(args: { name?: string }) {
+      if (!ctx.doTheme) return 'theme: not implemented';
+      return ctx.doTheme(args.name);
+    },
+  });
+};
+
 // Command Map
 const commandMap: Record<string, CommandFactory> = {
   date: makeDateCommand,
@@ -399,6 +414,7 @@ const commandMap: Record<string, CommandFactory> = {
   team: makeTeamCommand,
   profile: makeProfileCommand,
   auth: makeAuthCommand,
+  theme: makeThemeCommand,
 };
 
 // Export list of available commands
@@ -441,6 +457,10 @@ const USAGE: Record<string, [string, string][]> = {
     ['challenges --json', 'Output as JSON'],
   ],
   clear: [['clear', 'Clear the terminal']],
+  theme: [
+    ['theme [list]', 'List colour themes'],
+    ['theme <name>', 'Switch theme; remembered in this browser'],
+  ],
   pwd: [['pwd', 'Print working directory']],
   whoami: [['whoami', 'Display current user']],
   rules: [['rules', 'Display CTF rules']],
@@ -550,6 +570,8 @@ export async function runCli(raw: string, ctx: CliContext): Promise<string> {
       path: args.find((a) => !a.startsWith('-')),
       refresh: args.includes('--refresh'),
     };
+  } else if (cmdName === 'theme') {
+    argObj = { name: args[0] || undefined };
   } else if (cmdName === 'help') {
     argObj = { command: args[0] || undefined };
   } else if (cmdName === 'export') {

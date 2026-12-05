@@ -11,6 +11,7 @@ Made by EditaCTF :)
 |---|---|
 | `app/`, `lib/` | Static UI. It calls CTFd from the browser, so both must share one origin. |
 | `infra/` | Compose stack: nginx, CTFd, database, nsjail base image and challenges |
+| `themes/` | Colour themes: base16 schemes, see its README. Players switch with `theme` |
 | `challenges/`, `tools/` | Dummy challenges, and the script that loads them into CTFd |
 | `tests/` | See below |
 

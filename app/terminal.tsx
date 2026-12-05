@@ -1,10 +1,11 @@
 import type React from "react"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { runCli, type CliContext, COMMANDS } from "@/lib/cli"
 import { createCtfd, type Account, type ChallengeDetail } from "@/lib/ctfd"
 import { buildFs } from "@/lib/fs"
 import { renderLine } from "@/lib/render"
+import { applyTheme, DEFAULT_THEME, findTheme, THEMES } from "@/lib/theme"
 import { isSecretCommand, maskSecret, quoteArg, tokenize } from "@/lib/tokenize"
 import { table } from "table"
 
@@ -91,6 +92,10 @@ export default function Terminal() {
   const inputRef = useRef<HTMLInputElement>(null)
   const [cmdHistory, setCmdHistory] = useLocalStorage<string[]>("edita-ctf:cmd-history", [])
   const [cmdIndex, setCmdIndex] = useState<number>(-1)
+  const [themeId, setThemeId] = useLocalStorage<string>("edita-ctf:theme", DEFAULT_THEME)
+  // A stored theme may since have been removed
+  const theme = findTheme(themeId) ?? THEMES[0]
+  useLayoutEffect(() => applyTheme(theme), [theme])
   // null while logged out; CTFd's session cookie is the source of truth
   const [account, setAccount] = useState<Account | null>(null)
 
@@ -186,9 +191,9 @@ export default function Terminal() {
       const names = listChildren(node)
       const colored = names
         .map((n) => {
-          if (n.endsWith("/")) return `<span class="text-emerald-400">${n}</span>`
-          if (n.endsWith(".json")) return `<span class="text-amber-300">${n}</span>`
-          if (n.endsWith(".txt") || n.endsWith(".md")) return `<span class="text-emerald-200">${n}</span>`
+          if (n.endsWith("/")) return `<span class="text-term-dir">${n}</span>`
+          if (n.endsWith(".json")) return `<span class="text-term-data">${n}</span>`
+          if (n.endsWith(".txt") || n.endsWith(".md")) return `<span class="text-term-doc">${n}</span>`
           return n
         })
         .join("  ")
@@ -609,6 +614,26 @@ export default function Terminal() {
     [account, teamName, refreshAll, askPassword, askNewPassword],
   )
 
+  const doTheme = useCallback(
+    (id?: string) => {
+      if (!id || id === "list") {
+        const widest = Math.max(...THEMES.map((t) => t.id.length))
+        return [
+          "Themes (* is current):",
+          "",
+          ...THEMES.map((t) => `${t.id === theme.id ? "*" : " "} ${t.id.padEnd(widest)}  ${t.name} (${t.variant})`),
+          "",
+          "Switch with: theme <name>",
+        ].join("\n")
+      }
+      const next = findTheme(id)
+      if (!next) return `theme: unknown theme '${id}'. Run 'theme' to list them.`
+      setThemeId(next.id)
+      return `Theme set to ${next.name}.`
+    },
+    [theme, setThemeId],
+  )
+
   const doExport = useCallback(() => {
     const rows = account
       ? [
@@ -711,6 +736,8 @@ export default function Terminal() {
       cands = getChallengeCandidates(word)
     } else if (cmd === "help") {
       cands = getCommandCandidates(word)
+    } else if (cmd === "theme") {
+      cands = subcommands(THEMES.map((t) => t.id))
     } else if (cmd === "team") {
       cands = subcommands(["create", "join", "show"])
     } else if (cmd === "profile") {
@@ -765,6 +792,7 @@ export default function Terminal() {
           doTeam,
           doProfile,
           doAuth,
+          doTheme,
         }
         out = await runCli(line, cliContext)
       } catch {
@@ -793,7 +821,7 @@ export default function Terminal() {
       doTeam,
       doProfile,
       doAuth,
-      doExport,
+      doTheme,
       doExport,
       refreshAll,
       displayIdentity,
@@ -832,28 +860,28 @@ export default function Terminal() {
   }
 
   return (
-    <main className="min-h-[100dvh] bg-black text-emerald-200">
+    <main className="min-h-[100dvh] bg-term-bg text-term-fg">
       <div className="mx-auto max-w-5xl px-4 py-6 md:py-8">
         <div
-          className="rounded-lg border border-emerald-800 bg-black/80 shadow-inner"
+          className="rounded-lg border border-term-border bg-term-bg shadow-inner"
           role="region"
           aria-label="EditaCTF terminal"
         >
-          <header className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between border-b border-emerald-800 px-3 py-2">
-            <div className="text-emerald-400 text-sm">
+          <header className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between border-b border-term-border px-3 py-2">
+            <div className="text-term-accent text-sm">
               {DEFAULT_HOST} Terminal
               {" · "}
-              <a href="/ctfd" className="underline text-emerald-500 hover:text-emerald-300">
+              <a href="/ctfd" className="underline text-term-muted hover:text-term-accent">
                 classic CTFd view
               </a>
             </div>
-            <div className="text-emerald-500 text-xs">
+            <div className="text-term-muted text-xs">
               {account ? `Signed in: ${displayIdentity} · Team: ${teamName}` : "Guest mode"}
               {" · "}
-              Score: <span className="text-emerald-300">{scoreDisplay}</span>
+              Score: <span className="text-term-accent">{scoreDisplay}</span>
               {" · "}
-              Solved: <span className="text-emerald-300">{solvedCountDisplay}</span>
-              {account && !account.team && <span className="text-amber-400"> · ⚠️ Join a team to compete!</span>}
+              Solved: <span className="text-term-accent">{solvedCountDisplay}</span>
+              {account && !account.team && <span className="text-term-warn"> · ⚠️ Join a team to compete!</span>}
             </div>
           </header>
           <section
@@ -864,7 +892,7 @@ export default function Terminal() {
             {history.map((line, i) => {
               const isTable = /[┌┐└┘├┤┬┴┼─│]/.test(line.text)
               return (
-                <div key={i} className={line.type === "input" ? "text-emerald-300" : "text-emerald-200"}>
+                <div key={i} className={line.type === "input" ? "text-term-accent" : "text-term-fg"}>
                   {isTable ? (
                     <pre className="font-mono whitespace-pre">{line.text}</pre>
                   ) : (
@@ -879,14 +907,14 @@ export default function Terminal() {
             })}
             {secretPrompt ? (
               <div className="flex items-center gap-2">
-                <span className="text-emerald-400">{secretPrompt.label}</span>
+                <span className="text-term-accent">{secretPrompt.label}</span>
                 <input
                   key="secret"
                   ref={inputRef}
                   type="password"
                   aria-label={secretPrompt.label}
                   autoComplete="off"
-                  className="flex-1 bg-transparent outline-none border-none text-emerald-100 placeholder:text-emerald-700 caret-emerald-400"
+                  className="flex-1 bg-transparent outline-none border-none text-term-bright placeholder:text-term-faint caret-term-accent"
                   value={secret}
                   onChange={(e) => setSecret(e.target.value)}
                   onKeyDown={handleSecretKeyDown}
@@ -896,12 +924,12 @@ export default function Terminal() {
               </div>
             ) : !pending ? (
               <div className="flex items-center gap-2">
-                <span className="text-emerald-400">{prompt}</span>
+                <span className="text-term-accent">{prompt}</span>
                 <input
                   key="command"
                   ref={inputRef}
                   aria-label="Terminal input"
-                  className="flex-1 bg-transparent outline-none border-none text-emerald-100 placeholder:text-emerald-700 caret-emerald-400"
+                  className="flex-1 bg-transparent outline-none border-none text-term-bright placeholder:text-term-faint caret-term-accent"
                   value={input}
                   onChange={(e) => {
                     setSuggestions([])
@@ -914,17 +942,17 @@ export default function Terminal() {
               </div>
             ) : (
               <div className="flex items-center gap-2">
-                <span className="text-emerald-600 animate-pulse">...</span>
+                <span className="text-term-muted animate-pulse">...</span>
               </div>
             )}
             {!pending && suggestions.length > 0 && (
-              <div data-testid="suggestions" className="whitespace-pre-wrap break-words text-emerald-500">
+              <div data-testid="suggestions" className="whitespace-pre-wrap break-words text-term-muted">
                 {suggestions.join("  ")}
               </div>
             )}
             <div ref={termEndRef} />
           </section>
-          <footer className="border-t border-emerald-800 px-3 py-2 text-[11px] text-emerald-600">
+          <footer className="border-t border-term-border px-3 py-2 text-[11px] text-term-muted">
             {account
               ? account.team
                 ? "Ready to compete! Use challenge <challenge-id> -s editaCTF{flag} to submit"

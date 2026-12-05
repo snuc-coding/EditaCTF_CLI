@@ -21,6 +21,7 @@ stdenv.mkDerivation (finalAttrs: {
       ../lib
       ../public
       ../scripts
+      ../themes
       ../infra
       ../challenges
       ../package.json

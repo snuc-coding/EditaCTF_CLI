@@ -3,7 +3,7 @@
 import type React from "react"
 
 // Only two things are recognised: the colour spans emitted by `ls`, and CTFd file paths.
-const TOKEN = /<span class="(text-[a-z]+-\d+)">([^<>]*)<\/span>|(?<=^|\s)(\/files\/[^\s"'<>]+)/g
+const TOKEN = /<span class="(text-term-[a-z]+)">([^<>]*)<\/span>|(?<=^|\s)(\/files\/[^\s"'<>]+)/g
 
 export function renderLine(text: string): React.ReactNode[] {
   const out: React.ReactNode[] = []
@@ -13,7 +13,7 @@ export function renderLine(text: string): React.ReactNode[] {
     if (at > last) out.push(text.slice(last, at))
     if (m[3]) {
       out.push(
-        <a key={at} href={m[3]} className="underline text-emerald-300" download>
+        <a key={at} href={m[3]} className="underline text-term-accent" download>
           {m[3]}
         </a>,
       )
