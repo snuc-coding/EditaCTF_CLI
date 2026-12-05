@@ -6,15 +6,14 @@ set -u
 POL=${POL:+--signature-policy $POL}
 PORT=18081
 PROJECT=ctfe2e
-SITE=http://localhost:$PORT
+SITE=http://127.0.0.1:$PORT
 work=$(mktemp -d)
 rand() { head -c24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 # Test only: trust the container network, standing in for the proxy in front.
 printf 'set_real_ip_from 10.0.0.0/8;\nreal_ip_header CF-Connecting-IP;\n' > "$work/trusted.conf"
 chmod 755 "$work"; chmod 644 "$work/trusted.conf"
 cat > "$work/env" <<E
-SITE_HOST=localhost
-PWN_HOST=127.0.0.1
+SITE_HOST=127.0.0.1
 DB_PASSWORD=$(rand)
 SECRET_KEY=$(rand)
 HTTP_BIND=127.0.0.1:$PORT
@@ -61,6 +60,8 @@ CHALL="$work/chall.bin" bash tests/route.sh | tee "$work/route.log"
 grep -q "solve via nginx: exit 0" "$work/route.log"; check "exploit solves through nginx" $?
 grep -q "got prompt: 5" "$work/route.log"; check "per-address connection limit" $?
 grep -q "nosuchchal -> 502" "$work/route.log"; check "unknown slug" $?
+grep -q "plain GET -> 426" "$work/route.log"; check "challenge route refuses non-websocket requests" $?
+grep -q "a/b -> 404" "$work/route.log"; check "nested challenge paths" $?
 
 [ $fails -ne 0 ] && compose logs 2>&1 | grep -iE "error|traceback" | tail -20
 podman stats --no-stream --format '{{.Name}} mem={{.MemUsage}}' | grep $PROJECT

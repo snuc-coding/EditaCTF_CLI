@@ -65,7 +65,7 @@ check("initial setup", s == 302, (s, b[:200]))
 s, r = admin.api("POST", "/challenges", {
     "name": "ret2win", "category": "pwn", "description": "beginner", "value": 100,
     "type": "standard", "state": "visible",
-    "connection_info": "websocat --binary --ping-interval 30 wss://pwn.example.com/ret2win"})
+    "connection_info": "websocat --binary --ping-interval 30 wss://ctf.example.com/pwn/ret2win"})
 check("admin creates challenge with connection_info", s == 200, (s, r))
 cid = r["data"]["id"]
 s, r = admin.api("POST", "/flags", {"challenge_id": cid, "content": "editaCTF{phase0}", "type": "static"})

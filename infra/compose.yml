@@ -12,7 +12,6 @@ services:
     environment:
       NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
       SITE_HOST: ${SITE_HOST:?set SITE_HOST in infra/.env}
-      PWN_HOST: ${PWN_HOST:?set PWN_HOST in infra/.env}
     volumes:
       - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ${TRUSTED_PROXIES:-./trusted-proxies.conf}:/etc/nginx/trusted-proxies.conf:ro

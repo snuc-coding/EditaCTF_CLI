@@ -34,7 +34,7 @@ disabled, and releases must be a week old before pnpm will resolve them
 ```sh
 pnpm install && pnpm build
 podman build -t ctf-nsjail-base infra/nsjail-base
-cp infra/env.example infra/.env          # set hostnames and secrets
+cp infra/env.example infra/.env          # set the hostname and secrets
 podman-compose -f infra/compose.yml -f infra/compose.example.yml up -d --build   # with the sample challenge
 ```
 
@@ -71,7 +71,11 @@ Manage them in CTFd. The UI reads these tags:
 | `daily` | Also listed under `/daily` |
 
 Run CTFd in teams mode. For container challenges, put the connection command in
-`connection_info`.
+`connection_info`:
+
+```
+websocat --binary --ping-interval 30 wss://<site>/pwn/<slug>
+```
 
 ## Tests
 

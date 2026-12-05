@@ -1,7 +1,7 @@
 # Rendered by the nginx image's envsubst step into conf.d (http context).
 #
-#   ${SITE_HOST}  terminal UI (static) and CTFd on one origin
-#   ${PWN_HOST}   websocket route to challenge containers: /<slug> -> chal-<slug>
+#   ${SITE_HOST}/            terminal UI (static) and CTFd on one origin
+#   ${SITE_HOST}/pwn/<slug>  websocket route to the container chal-<slug>
 
 # $remote_addr becomes the player's address, but only for requests from trusted peers.
 include /etc/nginx/trusted-proxies.conf;
@@ -33,6 +33,24 @@ server {
     location = /rules.txt   { try_files $uri =404; }
     location = /favicon.ico { try_files $uri =404; }
 
+    # Challenge containers share the site's origin but are not trusted with it:
+    # websockets only, no cookies in either direction, and nothing a browser would run.
+    location ~ "^/pwn/(?<slug>[a-z0-9-]+)$" {
+        if ($http_upgrade != "websocket") { return 426; }
+        limit_conn perip 5;
+        set $upstream chal-$slug:8080;
+        proxy_pass http://$upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_hide_header Set-Cookie;
+        add_header Content-Security-Policy "default-src 'none'; sandbox" always;
+        proxy_read_timeout 360s;
+    }
+    location /pwn/ { return 404; }
+
     location / {
         set $ctfd ctfd:8000;
         proxy_pass http://$ctfd;
@@ -46,24 +64,5 @@ server {
         proxy_set_header X-Forwarded-Prefix "";
         proxy_set_header Forwarded "";
         proxy_buffering off;   # CTFd's event stream
-    }
-}
-
-server {
-    listen 80;
-    server_name ${PWN_HOST};
-
-    location ~ "^/(?<slug>[a-z0-9-]+)$" {
-        limit_conn perip 5;
-        set $upstream chal-$slug:8080;
-        proxy_pass http://$upstream;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_read_timeout 360s;
-    }
-
-    location / {
-        return 404;
     }
 }
