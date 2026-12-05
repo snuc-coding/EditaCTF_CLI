@@ -128,3 +128,8 @@ bash tests/ctfd_phase0.sh    # throwaway CTFd with Podman; also runs the client 
 bash tests/e2e.sh            # whole compose stack, browser and exploit included
 bash tests/challenges.sh     # seed and solve every dummy challenge on a fresh stack
 ```
+
+## License
+
+[MIT](LICENSE). The schemes in `themes/` copied from tinted-theming keep their own MIT
+notice, `themes/LICENSE.tinted-theming`.
