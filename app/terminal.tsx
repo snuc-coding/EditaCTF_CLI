@@ -76,6 +76,8 @@ export default function Terminal() {
   const [history, setHistory] = useState<TerminalLine[]>([{ type: "system", text: WELCOME }])
   const [input, setInput] = useState("")
   const [pending, setPending] = useState(false)
+  // Tab completion candidates, shown under the prompt until the next key that changes the line
+  const [suggestions, setSuggestions] = useState<string[]>([])
   // Set while a running command waits for a password
   const [secretPrompt, setSecretPrompt] = useState<{ label: string; resolve: (value: string | null) => void } | null>(null)
   const [secret, setSecret] = useState("")
@@ -139,7 +141,7 @@ export default function Terminal() {
 
   useEffect(() => {
     termEndRef.current?.scrollIntoView({ behavior: "smooth" })
-  }, [history])
+  }, [history, suggestions])
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -685,66 +687,41 @@ export default function Terminal() {
     return COMMANDS.filter((c) => c.startsWith(prefix))
   }, [])
 
-  const completeInput = useCallback(() => {
+  // Returns the new input line and any candidates to list. Completion only ever
+  // extends the line: whatever precedes the word being completed is kept as typed.
+  const completeInput = useCallback((): { value?: string; suggestions?: string[] } => {
     const text = input
     const { tokens, unterminated } = tokenize(text)
     const parts = tokens.map((t) => t.value)
     const endsWithSpace = !unterminated && /\s$/.test(text)
-
-    // Check if we're typing a challenge ID (first word, no spaces yet)
-    if (parts.length === 1 && !endsWithSpace) {
-      const prefix = parts[0]
-
-      // First try command completion
-      const cmdCands = getCommandCandidates(prefix)
-
-      // Then try challenge ID completion
-      const challengeCands = getChallengeCandidates(prefix)
-
-      // Combine both, prioritizing commands
-      const allCands = [...cmdCands, ...challengeCands]
-
-      if (allCands.length === 0) return null
-      if (allCands.length === 1) return { insert: allCands[0] + " " }
-      return { insert: getCommonPrefix(allCands), suggestions: allCands }
-    }
-
-    // If no parts or empty, show commands only
-    if (parts.length === 0) {
-      const cands = getCommandCandidates("")
-      return { suggestions: cands }
-    }
-
+    // Position of the word under the cursor; 0 is the command
+    const position = endsWithSpace ? parts.length : Math.max(0, parts.length - 1)
+    const word = endsWithSpace ? "" : (parts[position] ?? "")
+    const head = endsWithSpace || !parts.length ? text : text.slice(0, tokens[position].start)
     const cmd = parts[0]
-    const currentArg = endsWithSpace ? "" : parts[parts.length - 1]
-    const before = (endsWithSpace ? text : text.slice(0, tokens[tokens.length - 1].start)).trimEnd()
+    const subcommands = (subs: string[]) => (position === 1 ? subs.filter((s) => s.startsWith(word)) : [])
     let cands: string[] = []
 
-    if (["ls", "cd", "cat", "open"].includes(cmd)) {
-      cands = getPathCandidates(currentArg)
+    if (position === 0) {
+      // Commands first, then challenge IDs once something has been typed
+      cands = [...getCommandCandidates(word), ...(word ? getChallengeCandidates(word) : [])]
+    } else if (["ls", "cd", "cat", "open"].includes(cmd)) {
+      cands = getPathCandidates(word)
     } else if (cmd === "challenge") {
-      cands = getChallengeCandidates(currentArg)
+      cands = getChallengeCandidates(word)
     } else if (cmd === "help") {
-      cands = getCommandCandidates(currentArg)
+      cands = getCommandCandidates(word)
     } else if (cmd === "team") {
-      const sub = endsWithSpace ? "" : currentArg
-      const subs = ["create", "join", "show"]
-      cands = parts.length === 2 || (parts.length === 1 && endsWithSpace) ? subs.filter((s) => s.startsWith(sub)) : []
+      cands = subcommands(["create", "join", "show"])
     } else if (cmd === "profile") {
-      const sub = endsWithSpace ? "" : currentArg
-      const subs = ["name", "show"]
-      cands = parts.length === 2 || (parts.length === 1 && endsWithSpace) ? subs.filter((s) => s.startsWith(sub)) : []
+      cands = subcommands(["name", "show"])
     }
 
-    if (cands.length === 0) return null
-    if (cands.length === 1) {
-      const next = [before, quoteArg(cands[0])].filter(Boolean).join(" ")
-      return { replace: next + " " }
-    }
+    if (cands.length === 0) return {}
+    if (cands.length === 1) return { value: head + quoteArg(cands[0]) + " " }
     const prefix = getCommonPrefix(cands)
     // Leave the quote open so the next Tab continues inside it.
-    const base = [before, quoteArg(prefix, false)].filter(Boolean).join(" ")
-    return { replace: base, suggestions: cands }
+    return { value: prefix.length > word.length ? head + quoteArg(prefix, false) : undefined, suggestions: cands }
   }, [getChallengeCandidates, getCommandCandidates, getPathCandidates, input])
 
   const handleCommand = useCallback(
@@ -824,6 +801,7 @@ export default function Terminal() {
   )
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (["Enter", "Escape", "ArrowUp", "ArrowDown"].includes(e.key)) setSuggestions([])
     if (e.key === "Enter") {
       const val = input
       setInput("")
@@ -843,15 +821,12 @@ export default function Terminal() {
     } else if (e.key === "Tab") {
       e.preventDefault()
       const result = completeInput()
-      if (!result) return
-      if ((result as any).suggestions) {
-        setHistory((h) => [...h, { type: "output", text: (result as any).suggestions.join("  ") }])
-      }
-      if ((result as any).insert != null) setInput((result as any).insert)
-      else if ((result as any).replace != null) setInput((result as any).replace)
+      setSuggestions(result.suggestions ?? [])
+      if (result.value !== undefined) setInput(result.value)
     } else if (e.key === "c" && (e.ctrlKey || e.metaKey)) {
       e.preventDefault()
       setHistory((h) => [...h, { type: "output", text: "" }])
+      setSuggestions([])
       setInput("")
     }
   }
@@ -928,7 +903,10 @@ export default function Terminal() {
                   aria-label="Terminal input"
                   className="flex-1 bg-transparent outline-none border-none text-emerald-100 placeholder:text-emerald-700 caret-emerald-400"
                   value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  onChange={(e) => {
+                    setSuggestions([])
+                    setInput(e.target.value)
+                  }}
                   onKeyDown={handleKeyDown}
                   placeholder="type a command or paste editaCTF{flag}"
                   autoFocus
@@ -937,6 +915,11 @@ export default function Terminal() {
             ) : (
               <div className="flex items-center gap-2">
                 <span className="text-emerald-600 animate-pulse">...</span>
+              </div>
+            )}
+            {!pending && suggestions.length > 0 && (
+              <div data-testid="suggestions" className="whitespace-pre-wrap break-words text-emerald-500">
+                {suggestions.join("  ")}
               </div>
             )}
             <div ref={termEndRef} />
