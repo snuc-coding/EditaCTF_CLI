@@ -1,4 +1,7 @@
-# Build the base first:  podman build -t ctf-nsjail-base infra/nsjail-base
+# Podman. Build the UI and the base image first, from the repo root:
+#   pnpm build && podman build -t ctf-nsjail-base infra/nsjail-base
+# then:  cp infra/env.example infra/.env  (fill it in)
+#        podman-compose -f infra/compose.yml up -d
 x-challenge: &challenge
   restart: unless-stopped
   read_only: true
@@ -9,6 +12,7 @@ x-challenge: &challenge
   mem_limit: 4g
   pids_limit: 1024
   cpus: 2
+  networks: [challenges]
 
 services:
   nginx:
@@ -16,12 +20,67 @@ services:
     restart: unless-stopped
     environment:
       NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST in infra/.env}
+      PWN_HOST: ${PWN_HOST:?set PWN_HOST in infra/.env}
     volumes:
       - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ${TRUSTED_PROXIES:-./trusted-proxies.conf}:/etc/nginx/trusted-proxies.conf:ro
+      - ${SITE_DIR:-../out}:/srv/site:ro
     ports:
       - "${HTTP_BIND:-127.0.0.1:18081}:80"
+    networks: [front, challenges]
 
+  ctfd:
+    image: docker.io/ctfd/ctfd:3.8.9   # the UI reads CTFd's HTML errors; upgrade deliberately
+    restart: unless-stopped
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in infra/.env}
+      DATABASE_URL: mysql+pymysql://ctfd:${DB_PASSWORD:?set DB_PASSWORD in infra/.env}@db/ctfd
+      REDIS_URL: redis://redis:6379
+      UPLOAD_FOLDER: /var/uploads
+      LOG_FOLDER: /var/log/CTFd
+      REVERSE_PROXY: "true"
+      WORKERS: "4"
+    volumes:
+      - ctfd-uploads:/var/uploads
+      - ctfd-logs:/var/log/CTFd
+    networks: [front, data]
+    depends_on: [db, redis]
+
+  db:
+    image: docker.io/library/mariadb:10.11
+    restart: unless-stopped
+    command: [--character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci]
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+      MARIADB_DATABASE: ctfd
+      MARIADB_USER: ctfd
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ctfd-db:/var/lib/mysql
+    networks: [data]
+
+  redis:
+    image: docker.io/library/redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - ctfd-redis:/data
+    networks: [data]
+
+  # One service per container challenge, named chal-<slug>.
   chal-ret2win:
     <<: *challenge
     image: localhost/chal-ret2win
     build: ../challenges/ret2win
+
+networks:
+  front: {}
+  challenges: {}
+  data:
+    internal: true
+
+volumes:
+  ctfd-uploads: {}
+  ctfd-logs: {}
+  ctfd-db: {}
+  ctfd-redis: {}

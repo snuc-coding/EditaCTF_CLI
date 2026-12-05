@@ -38,7 +38,7 @@ class Client:
     def api(self, method, path, body=None):
         h = {"Content-Type": "application/json", "Accept": "application/json"}
         if method != "GET":
-            h["CSRF-Token"] = self.nonce("/")
+            h["CSRF-Token"] = self.nonce("/login")   # "/" is the terminal UI in deployments
         s, text = self.raw(method, "/api/v1" + path,
                            json.dumps(body).encode() if body is not None else None, h)
         try:

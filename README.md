@@ -10,7 +10,7 @@ Made by EditaCTF :)
 | Path | Contents |
 |---|---|
 | `app/`, `lib/` | Static UI. It calls CTFd from the browser, so both must share one origin. |
-| `infra/` | nsjail base image, challenge Compose file and websocket router |
+| `infra/` | Compose stack: nginx, CTFd, database, nsjail base image and challenges |
 | `challenges/ret2win/` | Example container challenge (dummy flag) |
 | `tests/` | See below |
 
@@ -28,6 +28,31 @@ Kept deliberately small: React, `cmd-ts` and `table` at runtime; esbuild, Tailwi
 PostCSS) and TypeScript to build. Versions are pinned, dependency install scripts are
 disabled, and releases must be a week old before pnpm will resolve them
 (`pnpm-workspace.yaml`).
+
+## Deploy (aarch64, rootless Podman)
+
+```sh
+pnpm install && pnpm build
+podman build -t ctf-nsjail-base infra/nsjail-base
+cp infra/env.example infra/.env          # set hostnames and secrets
+podman-compose -f infra/compose.yml up -d --build
+```
+
+nginx listens on `127.0.0.1:18081` over plain HTTP and expects TLS to end in front of it.
+
+- **Finish CTFd's `/setup` before exposing the site**, or the first visitor becomes admin.
+- **Client addresses.** Rate and connection limits are per address. Only peers listed in
+  `infra/trusted-proxies.conf` (Cloudflare by default) may set it. Behind a proxy on the
+  same host, Podman shows every request as coming from the container network, so all
+  players would share one limit. Point `TRUSTED_PROXIES` at a file such as
+
+  ```
+  set_real_ip_from 10.89.0.0/16;   # your Podman network range
+  real_ip_header CF-Connecting-IP;
+  ```
+
+  and make that proxy overwrite `CF-Connecting-IP` with the real player address.
+- Rootless containers stop at logout unless lingering is enabled for the user.
 
 ## Challenges
 
@@ -48,4 +73,5 @@ Run CTFd in teams mode. For container challenges, put the connection command in
 pnpm test                    # command line parsing
 pnpm test:ui                 # browser smoke test of the built site; needs chromium
 bash tests/ctfd_phase0.sh    # throwaway CTFd with Podman; also runs the client checks
+bash tests/e2e.sh            # whole compose stack, browser and exploit included (aarch64)
 ```

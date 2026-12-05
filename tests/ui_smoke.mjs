@@ -1,10 +1,9 @@
 // Drives the built UI in headless Chromium against a canned stand-in for CTFd.
 // usage: node tests/ui_smoke.mjs BUILD_DIR [SCREENSHOT.png]     (needs `chromium` on PATH)
-import { spawn } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, statSync } from "node:fs"
+import { readFileSync, existsSync, statSync } from "node:fs"
 import { createServer } from "node:http"
-import { tmpdir } from "node:os"
 import { extname, join, normalize } from "node:path"
+import { openTerminal } from "./browser.mjs"
 
 const [dir, shot] = process.argv.slice(2)
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".txt": "text/plain" }
@@ -29,47 +28,13 @@ const server = createServer((req, res) => {
 })
 await new Promise((r) => server.listen(0, "127.0.0.1", r))
 const url = `http://127.0.0.1:${server.address().port}/`
-
-const profile = mkdtempSync(join(tmpdir(), "ui-smoke-"))
-const chrome = spawn("chromium", ["--headless", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1200,800", "about:blank"])
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const page = await openTerminal(url)
+const { run, evaluate, type, key, exceptions } = page
 let failed = false
 try {
-  let port
-  for (let i = 0; i < 100 && !port; i++) {
-    await sleep(100)
-    try { port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0] } catch {}
-  }
-  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-  const ws = new WebSocket(pages.find((p) => p.type === "page").webSocketDebuggerUrl)
-  await new Promise((r) => (ws.onopen = r))
-  let seq = 0
-  const waiting = new Map()
-  const exceptions = []
-  ws.onmessage = ({ data }) => {
-    const m = JSON.parse(data)
-    if (m.id) waiting.get(m.id)(m.result)
-    if (m.method === "Runtime.exceptionThrown") exceptions.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text)
-  }
-  const send = (method, params = {}) => new Promise((r) => { waiting.set(++seq, r); ws.send(JSON.stringify({ id: seq, method, params })) })
-  const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, returnByValue: true })).result.value
-  const key = async (name, code) => {
-    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code, text: type === "keyDown" && name === "Enter" ? "\r" : undefined })
-  }
-  await send("Runtime.enable")
-  await send("Page.enable")
-  await send("Page.navigate", { url })
-  await sleep(2500)
-  if (shot) writeFileSync(shot, Buffer.from((await send("Page.captureScreenshot")).data, "base64"))
-
-  const run = async (command) => {
-    await evaluate(`document.querySelector("input").focus()`)
-    await send("Input.insertText", { text: command })
-    await sleep(100)
-    await key("Enter", 13)
-    await sleep(600)
-    return evaluate(`document.querySelector("section").innerText`)
-  }
+  if (shot) await page.screenshot(shot)
   const expect = (label, ok) => { console.log(`${ok ? "PASS" : "FAIL"} ui: ${label}`); failed ||= !ok }
 
   expect("renders the prompt", (await evaluate("document.body.innerText")).includes("guest@EditaCTF:/$"))
@@ -84,18 +49,13 @@ try {
   expect("hostile team name stays text", (await run("leaderboard")).includes("onerror") && !(await evaluate("window.pwned || document.querySelector('img')")))
   expect("subcommand with quotes", (await run("team create 'a b' 'c d'")).includes("auth login"))
   expect("password masked", (await evaluate("document.body.innerText")).includes("team create 'a b' ********"))
-  await evaluate(`document.querySelector("input").focus()`)
-  await send("Input.insertText", { text: "cat ru" })
-  await sleep(100)
+  await type("cat ru")
   await key("Tab", 9)
   await sleep(200)
   expect("tab completion", (await evaluate(`document.querySelector("input").value`)) === "cat rules.txt ")
   expect(`no uncaught exceptions ${exceptions.join(" | ").slice(0, 300)}`, exceptions.length === 0)
-  ws.close()
 } finally {
-  chrome.kill()
+  await page.close()
   server.close()
-  await sleep(500)
-  rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
 }
 process.exit(failed ? 1 : 0)

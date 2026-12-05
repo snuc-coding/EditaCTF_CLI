@@ -1,16 +1,57 @@
 # Rendered by the nginx image's envsubst step into conf.d (http context).
-# Per-IP key: Cloudflare's header when present, otherwise the peer address.
-# The header is only trustworthy if the origin accepts traffic from Cloudflare alone.
-map $http_cf_connecting_ip $client_ip {
-    ""      $remote_addr;
-    default $http_cf_connecting_ip;
+#
+#   ${SITE_HOST}  terminal UI (static) and CTFd on one origin
+#   ${PWN_HOST}   websocket route to challenge containers: /<slug> -> chal-<slug>
+
+# $remote_addr becomes the player's address, but only for requests from trusted peers.
+include /etc/nginx/trusted-proxies.conf;
+
+# TLS ends in front of this server; keep the scheme it reports.
+map $http_x_forwarded_proto $client_proto {
+    default $scheme;
+    https   https;
 }
 
-limit_conn_zone "$client_ip$uri" zone=perip:10m;
+limit_conn_zone "$remote_addr$uri" zone=perip:10m;
+
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;   # container DNS (Docker or Podman)
+
+server {
+    listen 80 default_server;
+    return 444;
+}
 
 server {
     listen 80;
-    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;   # container DNS (Docker or Podman)
+    server_name ${SITE_HOST};
+    root /srv/site;
+    client_max_body_size 100m;   # challenge file uploads in the CTFd admin panel
+
+    # Only these come from the UI build; everything else is CTFd's.
+    location = /            { try_files /index.html =404; add_header Cache-Control "no-cache"; }
+    location /assets/       { try_files $uri =404; }
+    location = /rules.txt   { try_files $uri =404; }
+    location = /favicon.ico { try_files $uri =404; }
+
+    location / {
+        set $ctfd ctfd:8000;
+        proxy_pass http://$ctfd;
+        proxy_http_version 1.1;
+        # CTFd trusts these, so every one is overwritten or cleared here.
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $client_proto;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Port "";
+        proxy_set_header X-Forwarded-Prefix "";
+        proxy_set_header Forwarded "";
+        proxy_buffering off;   # CTFd's event stream
+    }
+}
+
+server {
+    listen 80;
+    server_name ${PWN_HOST};
 
     location ~ "^/(?<slug>[a-z0-9-]+)$" {
         limit_conn perip 5;

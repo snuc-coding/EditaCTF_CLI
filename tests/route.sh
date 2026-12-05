@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Routing and per-IP limit checks against a running compose stack. Run from repo root.
-W=$(nm chall.bin | awk '$3=="win"{print $1}')
-websocat -E --binary -H='CF-Connecting-IP: 203.0.113.1' tcp-l:127.0.0.1:18337 ws://127.0.0.1:18081/ret2win > bridge.log 2>&1 & b=$!
+# Routing and per-IP limit checks against a running compose stack whose PWN_HOST is
+# 127.0.0.1 and which trusts the test peer (see e2e.sh). Run from repo root.
+W=$(nm "${CHALL:-chall.bin}" | awk '$3=="win"{print $1}')
+websocat -E --binary -H='CF-Connecting-IP: 203.0.113.1' tcp-l:127.0.0.1:18337 ws://127.0.0.1:18081/ret2win > /dev/null 2>&1 & b=$!
 sleep 1
 timeout 30 python3 challenges/ret2win/solve.py 127.0.0.1 18337 "$W"; echo "solve via nginx: exit $?"
 python3 - <<'P'
