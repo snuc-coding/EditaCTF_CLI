@@ -2,7 +2,7 @@
 // tabs in one browser share a single connection: whichever holds a Web Lock opens
 // the stream, and passes on what it hears over a BroadcastChannel. When that tab
 // closes, the lock goes to the next one.
-import type { Announcement } from "@/lib/ctfd"
+import type { Announcement, Delivery } from "@/lib/ctfd"
 
 const CHECK_MS = 30_000
 
@@ -11,7 +11,7 @@ export const canShareEvents = () =>
   typeof EventSource === "function" && typeof BroadcastChannel === "function" && Boolean(navigator.locks)
 
 type Handlers = {
-  pushed: (item: Announcement) => void // a notification arrived
+  pushed: (item: Announcement, delivery: Delivery) => void // a notification arrived
   resync: () => void // fetch the list: just connected, or the stream is down
 }
 
@@ -28,7 +28,8 @@ export function shareEvents(userId: number, { pushed, resync }: Handlers): () =>
     source.addEventListener("notification", (e) => {
       try {
         const n = JSON.parse((e as MessageEvent).data)
-        pushed({ id: Number(n.id), title: String(n.title ?? ""), content: String(n.content ?? ""), date: String(n.date ?? "") })
+        const delivery: Delivery = { type: n.type === "alert" || n.type === "background" ? n.type : "toast", sound: n.sound === true }
+        pushed({ id: Number(n.id), title: String(n.title ?? ""), content: String(n.content ?? ""), date: String(n.date ?? "") }, delivery)
       } catch {
         resync()
       }

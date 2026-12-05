@@ -5,6 +5,7 @@ import { runCli, type CliContext, COMMANDS } from "@/lib/cli"
 import { createCtfd, type Account, type ChallengeDetail } from "@/lib/ctfd"
 import { buildFs } from "@/lib/fs"
 import { renderLine } from "@/lib/render"
+import { useLocalStorage } from "@/lib/storage"
 import { applyTheme, DEFAULT_THEME, findTheme, THEMES } from "@/lib/theme"
 import { isSecretCommand, maskSecret, quoteArg, tokenize } from "@/lib/tokenize"
 import { table } from "table"
@@ -66,26 +67,6 @@ const getCommonPrefix = (arr: string[]) => {
     if (!prefix) break
   }
   return prefix
-}
-
-function useLocalStorage<T>(key: string, initial: T) {
-  const [state, setState] = useState<T>(() => {
-    if (typeof window === "undefined") return initial
-    try {
-      const raw = window.localStorage.getItem(key)
-      return raw ? (JSON.parse(raw) as T) : initial
-    } catch {
-      return initial
-    }
-  })
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(key, JSON.stringify(state))
-    } catch {
-      // ignore
-    }
-  }, [key, state])
-  return [state, setState] as const
 }
 
 export default function Terminal() {

@@ -7,15 +7,18 @@ import { openTerminal, sleep } from "./browser.mjs"
 
 const [site, tokenFile] = process.argv.slice(2)
 const token = readFileSync(tokenFile, "utf8").trim()
-const announce = (title) =>
+const announce = (title, type = "toast", sound = false) =>
   fetch(`${site}/api/v1/notifications`, {
     method: "POST",
     headers: { Authorization: `Token ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ title, content: "body", type: "toast", sound: false }),
+    body: JSON.stringify({ title, content: "body", type, sound }),
   }).then((r) => r.status)
 
 // Counts the event streams each tab holds open
-const COUNT = `window.__streams = new Set(); window.EventSource = class extends EventSource {
+// and the notes it plays
+const COUNT = `window.__notes = 0; const start = OscillatorNode.prototype.start
+OscillatorNode.prototype.start = function (...a) { window.__notes++; return start.apply(this, a) }
+window.__streams = new Set(); window.EventSource = class extends EventSource {
   constructor(...a) { super(...a); window.__streams.add(this) }
   close() { window.__streams.delete(this); super.close() }
 }`
@@ -68,6 +71,51 @@ try {
   const second = `second ${Date.now()}`
   await announce(second)
   expect("still told at once afterwards", await all(rest, second))
+
+  const [x, y] = rest
+  const popup = '[data-testid="alert"]'
+  const badge = (tab) => text(tab, "footer button")
+  const press = (tab) => tab.evaluate(`document.querySelector('${popup} button').click()`)
+  const both = (check) => until(async () => (await Promise.all(rest.map(check))).every(Boolean))
+  await x.run("news", 500) // read everything so far
+  await x.evaluate(`document.querySelector('[aria-label="Close announcements"]').click()`)
+  await both(async (t) => (await badge(t)) === "news")
+
+  const quiet = `quiet ${Date.now()}`
+  await announce(quiet, "background")
+  expect("background one only counts as unread", await both(async (t) => /^news\s*1$/.test(await badge(t))))
+  await sleep(500)
+  expect("and raises nothing", (await Promise.all(rest.map(async (t) => (await text(t, popup)) + (await text(t, toast))))).every((s) => !s.includes(quiet)))
+
+  const [one, two] = [`alert one ${Date.now()}`, `alert two ${Date.now()}`]
+  await announce(one, "alert")
+  await announce(two, "alert")
+  expect("alerts pop up in every tab, oldest first", await both(async (t) => {
+    const s = await text(t, popup)
+    return s.includes(one) && !s.includes(two) && s.includes("1 more waiting")
+  }))
+  expect("and raise no toast", (await Promise.all(rest.map((t) => text(t, toast)))).every((s) => !s.includes("alert ")))
+  await x.key("Enter", 13)
+  await sleep(300)
+  expect("a stray Enter does not dismiss one", (await text(x, popup)).includes(one))
+  await x.evaluate("location.reload()")
+  await sleep(2500)
+  expect("an unacknowledged alert survives a reload", (await text(x, popup)).includes(one))
+  await press(x)
+  expect("acknowledging moves on, in every tab", await both(async (t) => (await text(t, popup)).includes(two)))
+  await y.key("Escape", 27)
+  expect("escape acknowledges the last", await both(async (t) => (await text(t, popup)) === ""))
+  expect("acknowledged alerts are not unread", await both(async (t) => /^news\s*1$/.test(await badge(t))))
+  expect("focus is back on the prompt", await y.evaluate(`document.activeElement?.getAttribute("aria-label") === "Terminal input"`))
+
+  const notes = async () => (await Promise.all(rest.map((t) => t.evaluate("window.__notes")))).reduce((m, n) => m + n, 0)
+  expect("silent unless asked for", (await notes()) === 0, `${await notes()}`)
+  // both tabs have been typed in or can be, so each could play
+  for (const t of rest) await t.run("date", 300)
+  await announce(`loud ${Date.now()}`, "toast", true)
+  await until(async () => (await notes()) > 0)
+  await sleep(1000)
+  expect("a sound plays in one tab only", (await notes()) === 2, `${await notes()}`)
 
   await rest[0].run("auth logout", 2500)
   expect("logging out reaches the other tab", await until(async () => (await text(rest[1], "footer")).includes("Guest mode")))

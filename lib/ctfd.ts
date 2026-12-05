@@ -22,6 +22,10 @@ export type Account = {
 
 export type Announcement = { id: number; title: string; content: string; date: string }
 
+// How the organiser asked for it to be delivered. CTFd does not store this: only the
+// live event carries it, never the notification list.
+export type Delivery = { type: "toast" | "alert" | "background"; sound: boolean }
+
 export type Attempt = { status: string; message: string }
 
 export class CtfdError extends Error {
