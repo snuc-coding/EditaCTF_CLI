@@ -4,9 +4,8 @@ import type React from "react"
 
 import { useCallback, useEffect, useMemo, useRef, useState, Suspense } from "react"
 import { useSearchParams } from "next/navigation"
-import { getSupabaseClient } from "@/lib/supabase/client"
 import { runCli, type CliContext, COMMANDS } from "@/lib/cli"
-import { createCtfd, type ChallengeDetail } from "@/lib/ctfd"
+import { createCtfd, type Account, type ChallengeDetail } from "@/lib/ctfd"
 import { buildFs } from "@/lib/fs"
 import { renderLine } from "@/lib/render"
 import { table } from "table"
@@ -18,6 +17,9 @@ const DEFAULT_HOST = "EditaCTF"
 const ctfd = createCtfd()
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "unknown error")
+// Lines carrying a password are masked on screen and never saved to history.
+const SECRET_COMMAND = /^\s*(auth\s+(login|register)|team\s+(create|join))\s/
+const maskSecret = (line: string) => (SECRET_COMMAND.test(line) ? line.replace(/\S+\s*$/, "********") : line)
 
 // Helper function to create tabulated output
 function createTable(headers: string[], rows: string[][]): string {
@@ -77,14 +79,6 @@ function useLocalStorage<T>(key: string, initial: T) {
 
 function CTFTerminal() {
   const searchParams = useSearchParams()
-  const supabase = useMemo(() => {
-    try {
-      return getSupabaseClient()
-    } catch {
-      return null
-    }
-  }, [])
-
   const [history, setHistory] = useState<TerminalLine[]>([{ type: "system", text: WELCOME }])
   const [input, setInput] = useState("")
   const [pending, setPending] = useState(false)
@@ -104,26 +98,8 @@ function CTFTerminal() {
     setClientReady(true)
   }, [])
 
-  // Auth state
-  const [session, setSession] = useState<{
-    access_token: string
-    user_email: string
-    user_id: string
-  } | null>(null)
-
-  // Server-derived summary for logged-in users
-  const [summary, setSummary] = useState<{
-    team: string
-    teamScore: number
-    teamSolvedIds: string[]
-    userSolvedIds: string[]
-    teamMembers: string[]
-    displayName: string | null
-  } | null>(null)
-
-  // Local-only progress for guests (not persisted)
-  const [localSolved, setLocalSolved] = useState<string[]>([])
-  const [localScore, setLocalScore] = useState<number>(0)
+  // null while logged out; CTFd's session cookie is the source of truth
+  const [account, setAccount] = useState<Account | null>(null)
 
   const reloadData = useCallback(async () => {
     setDetailCache({})
@@ -139,80 +115,30 @@ function CTFTerminal() {
     }
   }, [])
 
-  const fetchSummary = useCallback(async () => {
-    if (!session?.access_token) {
-      setSummary(null)
-      return
-    }
+  const refreshAccount = useCallback(async () => {
     try {
-      const res = await fetch("/api/me/summary", { headers: { Authorization: `Bearer ${session.access_token}` } })
-      if (!res.ok) throw new Error("summary failed")
-      const data = await res.json()
-      setSummary({
-        team: data.team ?? "guest",
-        teamScore: Number(data.teamScore ?? 0),
-        teamSolvedIds: (data.teamSolvedIds ?? []).map((s: any) => String(s)),
-        userSolvedIds: (data.userSolvedIds ?? []).map((s: any) => String(s)),
-        teamMembers: (data.teamMembers ?? []).map((s: any) => String(s)),
-        displayName: data.display_name ?? null,
-      })
-    } catch {
-      setSummary(null)
+      setAccount(await ctfd.account())
+    } catch (e) {
+      setAccount(null)
+      setHistory((h) => [...h, { type: "system", text: `Account unavailable: ${errorText(e)}` }])
     }
-  }, [session?.access_token])
+  }, [])
+
+  // Login, logout and team changes all alter what CTFd lets us see.
+  const refreshAll = useCallback(async () => {
+    await refreshAccount()
+    await reloadData()
+  }, [refreshAccount, reloadData])
 
   // Load initial data on mount
   useEffect(() => {
-    reloadData()
-  }, [reloadData])
+    refreshAll()
+  }, [refreshAll])
 
-  useEffect(() => {
-    if (!supabase) return
-    const syncSession = async () => {
-      const { data } = await supabase.auth.getSession()
-      const s = data.session
-      if (s) {
-        setSession({
-          access_token: s.access_token,
-          user_email: s.user.email ?? "",
-          user_id: s.user.id,
-        })
-      } else {
-        setSession(null)
-      }
-    }
-    syncSession()
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => {
-      if (s) {
-        setSession({
-          access_token: s.access_token,
-          user_email: s.user.email ?? "",
-          user_id: s.user.id,
-        })
-      } else {
-        setSession(null)
-      }
-      // Reset local guest progress when auth state changes
-      setLocalSolved([])
-      setLocalScore(0)
-    })
-    return () => {
-      sub.subscription.unsubscribe()
-    }
-  }, [supabase])
-
-  // Fetch summary on auth changes
-  useEffect(() => {
-    fetchSummary()
-  }, [fetchSummary, session?.access_token])
-
-  const currentTeam = summary?.team ?? "guest"
-  const displayIdentity = session ? summary?.displayName || session.user_email : "guest"
-  const scoreDisplay = session ? (summary?.teamScore ?? 0) : localScore
-  const solvedCountDisplay = session ? (summary?.teamSolvedIds?.length ?? 0) : localSolved.length
-
-  // Helper to determine if user is on a real team (not guest)
-  const isOnRealTeam = currentTeam !== "guest" && !currentTeam.startsWith("guest_")
+  const displayIdentity = account?.user.name ?? "guest"
+  const teamName = account?.team?.name ?? "none"
+  const scoreDisplay = account?.team?.score ?? 0
+  const solvedCountDisplay = account?.team?.solvedIds.length ?? 0
 
   const prompt = useMemo(() => {
     const path = joinPath(cwd)
@@ -494,55 +420,22 @@ function CTFTerminal() {
   const doOpen = useCallback(async (target?: string) => doCat(target), [doCat])
 
   const doSubmit = useCallback(
-    async (id?: string, flag?: string) => {
-      if (!id || !flag) return "Flag submission failed: missing challenge ID or flag"
-
-      // Check if user is logged in
-      if (!session) {
-        return [
-          "Please register and login first to submit flags.",
-          "",
-          "Quick start:",
-          "1. auth register <your-email> <password>",
-          "2. auth login <your-email> <password>",
-          "3. profile name <your-display-name>",
-          "4. team create <team-name> <team-password>",
-          "5. challenge <challenge-id> --submit editaCTF{your_flag}",
-        ].join("\n")
-      }
-
-      // Check if user has set display name
-      if (!summary?.displayName) {
-        return [
-          "Please set your display name first to submit flags.",
-          "",
-          "Use: profile name <your-display-name>",
-          "Example: profile name John Doe",
-        ].join("\n")
-      }
-
+    async (c: ChallengeMeta, flag: string) => {
+      if (!account) return "Log in to submit flags: auth login <name-or-email> <password>"
+      if (!account.team) return "Join a team to submit flags: team create <name> <password>  or  team join <name> <password>"
       try {
-        const headers: Record<string, string> = { "Content-Type": "application/json" }
-        if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`
-        const res = await fetch("/api/flag", { method: "POST", headers, body: JSON.stringify({ id, flag }) })
-        if (!res.ok) {
-          const t = await res.text()
-          return `Flag submission failed: ${t || "unknown error"}`
+        const { status, message } = await ctfd.attempt(c.ctfdId, flag)
+        if (status === "correct") {
+          await refreshAll()
+          return `Correct! +${c.points} points to your team.`
         }
-        const data = (await res.json()) as { correct: boolean; points: number; awarded: number; message: string }
-        if (data.correct) {
-          await fetchSummary()
-          return data.awarded > 0
-            ? `Correct! +${data.awarded} points to your team.`
-            : "Correct! You already solved this challenge."
-        } else {
-          return data.message
-        }
-      } catch {
-        return "Flag submission failed"
+        if (status === "already_solved") return "Your team has already solved this challenge."
+        return message || `Submission ${status}.`
+      } catch (e) {
+        return `Flag submission failed: ${errorText(e)}`
       }
     },
-    [session, fetchSummary, summary?.displayName],
+    [account, refreshAll],
   )
 
   const doChallenge = useCallback(
@@ -550,7 +443,7 @@ function CTFTerminal() {
       if (!id) return "challenge: missing challenge id"
       const c = challenges.find((x) => x.id === id)
       if (!c) return `challenge: '${id}' not found`
-      if (opts?.submit) return await doSubmit(id, opts.submit)
+      if (opts?.submit) return await doSubmit(c, opts.submit)
       try {
         if (opts?.hint) return await showHints(c, Boolean(opts.unlock))
         return formatDetail(c, await fetchDetail(c))
@@ -594,199 +487,104 @@ function CTFTerminal() {
 
   // Team management
   const doTeam = useCallback(
-    async (action?: string, a?: string, b?: string) => {
-      if (!action) {
-        const userStr = session ? `Logged in as ${displayIdentity}` : "Not logged in"
-        const teamDisplay = currentTeam.startsWith("guest_") ? "individual" : currentTeam
-        const leaderboardStatus = isOnRealTeam
-          ? "✅ Appears on leaderboard"
-          : "⚠️  Create/join a team to appear on leaderboard"
+    async (action?: string, name?: string, password?: string) => {
+      if (!account) return "team: please 'auth login' first."
+      if (!action || action === "show") {
+        const team = account.team
+        if (!team) return "You are not on a team.\n\n  team create <name> <password>\n  team join <name> <password>"
         return [
-          `Current team: ${teamDisplay}`,
-          userStr,
-          leaderboardStatus,
-          "",
-          "Commands:",
-          "  team create <name> <password>  - Create and join a team",
-          "  team join <name> <password>    - Join existing team",
-          "  team leave                     - Leave current team",
-          "  team show                      - Show team info",
+          `Team: ${team.name}`,
+          `Score: ${team.score ?? "-"}`,
+          `Solved: ${team.solvedIds.length}`,
+          `Members: ${team.members.join(", ")}`,
         ].join("\n")
       }
-      if (!session?.access_token) return "team: please 'auth login' first."
-
-      const token = session.access_token
-      if (action === "create") {
-        if (!a || !b) return "team create: usage: team create <name> <password>"
-        const res = await fetch("/api/team/create", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ name: a, password: b }),
-        })
-        if (!res.ok) {
-          const t = await res.text().catch(() => "")
-          return `team create: failed${t ? ` - ${t}` : ""}`
-        }
-        await fetchSummary()
-        return [
-          `Team '${a}' created and joined!`,
-          "",
-          "🎉 Your team will now appear on the leaderboard when you solve challenges!",
-        ].join("\n")
+      if (action !== "create" && action !== "join") return `team: unknown action '${action}'`
+      if (!name || !password) return `team ${action}: usage: team ${action} <name> <password>`
+      if (account.team) return `team ${action}: you are already on team '${account.team.name}'`
+      try {
+        await (action === "create" ? ctfd.createTeam(name, password) : ctfd.joinTeam(name, password))
+      } catch (e) {
+        return `team ${action}: ${errorText(e)}`
       }
-      if (action === "join") {
-        if (!a || !b) return "team join: usage: team join <name> <password>"
-        const res = await fetch("/api/team/join", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ name: a, password: b }),
-        })
-        if (!res.ok) {
-          const t = await res.text().catch(() => "")
-          return `team join: failed${t ? ` - ${t}` : ""}`
-        }
-        await fetchSummary()
-        return [
-          `Joined team '${a}'!`,
-          "",
-          "🎉 Your team will now appear on the leaderboard when you solve challenges!",
-        ].join("\n")
-      }
-      if (action === "leave") {
-        const res = await fetch("/api/team/leave", { method: "POST", headers: { Authorization: `Bearer ${token}` } })
-        if (!res.ok) {
-          const t = await res.text().catch(() => "")
-          return `team leave: failed${t ? ` - ${t}` : ""}`
-        }
-        await fetchSummary()
-        return [
-          "Left team. You're now competing individually.",
-          "",
-          "ℹ️  Individual players don't appear on the leaderboard.",
-          "   Create or join a team to compete publicly!",
-        ].join("\n")
-      }
-      if (action === "show") {
-        const teamDisplay = currentTeam.startsWith("guest_") ? "individual" : currentTeam
-        const status = isOnRealTeam ? "On leaderboard" : "Individual (not on leaderboard)"
-        const lines = [`Team: ${teamDisplay} (${status})`]
-
-        if (summary?.teamMembers && summary.teamMembers.length > 0) {
-          lines.push(`Members: ${summary.teamMembers.join(", ")}`)
-        }
-
-        return lines.join("\n")
-      }
-      if (action === "set") {
-        return "team set is disabled. Use 'team create <name> <password>' or 'team join <name> <password>'."
-      }
-      return `team: unknown action '${action}'`
+      await refreshAll()
+      return action === "create" ? `Team '${name}' created and joined!` : `Joined team '${name}'!`
     },
-    [session, fetchSummary, currentTeam, displayIdentity, isOnRealTeam],
+    [account, refreshAll],
   )
 
   // Profile management (display name)
   const doProfile = useCallback(
     async (action?: string, ...rest: string[]) => {
+      if (!account) return "profile: please 'auth login' first."
       if (!action || action === "show") {
-        const name = summary?.displayName ?? "(none)"
-        const email = session?.user_email ?? "(guest)"
-        const teamDisplay = currentTeam.startsWith("guest_") ? "individual" : currentTeam
-        const leaderboardStatus = isOnRealTeam
-          ? "✅ Team appears on leaderboard"
-          : "⚠️  Create/join a team to appear on leaderboard"
         return [
-          `Display Name: ${name}`,
-          `Email: ${email}`,
-          `Team: ${teamDisplay}`,
-          leaderboardStatus,
+          `Display Name: ${account.user.name}`,
+          `Email: ${account.user.email}`,
+          `Team: ${teamName}`,
           "",
-          "Set name with: profile name <display_name>",
-          !summary?.displayName && session ? "⚠️  You need to set a display name to submit flags!" : "",
-        ]
-          .filter(Boolean)
-          .join("\n")
+          "Change name with: profile name <display_name>",
+        ].join("\n")
       }
-      if (action === "name") {
-        if (!session?.access_token) return "profile: please 'auth login' first."
-        const displayName = rest.join(" ").trim()
-        if (!displayName) return "profile name: usage: profile name <display_name>"
-        if (displayName.length < 3 || displayName.length > 32) return "profile name: must be 3-32 characters"
-        // Basic character whitelist: letters, numbers, space, _ . -
-        if (!/^[\w .-]+$/.test(displayName))
-          return "profile name: only letters, numbers, space, underscore, dot, and dash allowed"
-        const res = await fetch("/api/profile", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
-          body: JSON.stringify({ display_name: displayName }),
-        })
-        if (!res.ok) {
-          const t = await res.text().catch(() => "")
-          return `profile name: failed${t ? ` - ${t}` : ""}`
-        }
-        await fetchSummary()
-        return `Display name updated to '${displayName}'. You can now submit flags!`
+      if (action !== "name") return `profile: unknown action '${action}'`
+      const displayName = rest.join(" ").trim()
+      if (!displayName) return "profile name: usage: profile name <display_name>"
+      try {
+        await ctfd.setName(displayName)
+      } catch (e) {
+        return `profile name: ${errorText(e)}`
       }
-      return `profile: unknown action '${action}'`
+      await refreshAccount()
+      return `Display name updated to '${displayName}'.`
     },
-    [session, summary?.displayName, currentTeam, fetchSummary, isOnRealTeam],
+    [account, teamName, refreshAccount],
   )
 
   const doAuth = useCallback(
-    async (action: string, a?: string, b?: string) => {
-      if (!supabase) return "Auth is not configured."
-      if (action === "register") {
-        if (!a || !b) return "register: usage: register <email> <password>"
-        const { error } = await supabase.auth.signUp({ email: a, password: b })
-        if (error) return `register: ${error.message}`
-        return "Registration successful. Please verify your email if required, then 'login'."
-      }
-      if (action === "login") {
-        if (!a || !b) return "login: usage: login <email> <password>"
-        const { error } = await supabase.auth.signInWithPassword({ email: a, password: b })
-        if (error) return `login: ${error.message}`
-        await fetchSummary()
-        return "Logged in. Don't forget to set your display name with 'profile name <your_name>'!"
-      }
-      if (action === "logout") {
-        await supabase.auth.signOut()
-        setSummary(null)
-        setLocalSolved([])
-        setLocalScore(0)
-        return "Logged out."
+    async (action: string, ...args: (string | undefined)[]) => {
+      try {
+        if (action === "register") {
+          const [name, email, password] = args
+          if (!name || !email || !password) return "auth register: usage: auth register <name> <email> <password>"
+          await ctfd.register(name, email, password)
+          await refreshAll()
+          return "Registered and logged in. Next: team create <name> <password>  or  team join <name> <password>"
+        }
+        if (action === "login") {
+          const [who, password] = args
+          if (!who || !password) return "auth login: usage: auth login <name-or-email> <password>"
+          await ctfd.login(who, password)
+          await refreshAll()
+          return "Logged in."
+        }
+        if (action === "logout") {
+          await ctfd.logout()
+          await refreshAll()
+          return "Logged out."
+        }
+      } catch (e) {
+        return `auth ${action}: ${errorText(e)}`
       }
       if (action === "me") {
-        if (!session) return "me: not logged in"
-        const dn = summary?.displayName ? ` (${summary.displayName})` : ""
-        const teamDisplay = currentTeam.startsWith("guest_") ? "individual" : currentTeam
-        return `User: ${session.user_email}${dn}\nTeam: ${teamDisplay}\nUser ID: ${session.user_id}`
+        if (!account) return "me: not logged in"
+        return `User: ${account.user.name} (${account.user.email})\nTeam: ${teamName}\nUser ID: ${account.user.id}`
       }
       return "auth: unknown action. Use: auth register|login|logout|me"
     },
-    [supabase, session, currentTeam, summary?.displayName, fetchSummary],
+    [account, teamName, refreshAll],
   )
 
   const doExport = useCallback(() => {
-    if (session) {
-      const headers = ["Field", "Value"]
-      const rows = [
-        ["User", session.user_email],
-        ["Display Name", summary?.displayName ?? "(none)"],
-        ["Team", summary?.team ?? "guest"],
-        ["Team Score", String(summary?.teamScore ?? 0)],
-        ["Team Solves", String(summary?.teamSolvedIds?.length ?? 0)],
-      ]
-      return createTable(headers, rows)
-    } else {
-      const headers = ["Field", "Value"]
-      const rows = [
-        ["User", "guest"],
-        ["Score", String(localScore)],
-        ["Solves", String(localSolved.length)],
-      ]
-      return createTable(headers, rows)
-    }
-  }, [session, summary, localScore, localSolved])
+    const rows = account
+      ? [
+          ["User", account.user.name],
+          ["Team", teamName],
+          ["Team Score", String(scoreDisplay)],
+          ["Team Solves", String(solvedCountDisplay)],
+        ]
+      : [["User", "guest"]]
+    return createTable(["Field", "Value"], rows)
+  }, [account, teamName, scoreDisplay, solvedCountDisplay])
 
   // Autocomplete helpers
   const getCommonPrefix = (arr: string[]) => {
@@ -896,7 +694,7 @@ function CTFTerminal() {
       cands = getCommandCandidates(currentArg)
     } else if (cmd === "team") {
       const sub = endsWithSpace ? "" : currentArg
-      const subs = ["create", "join", "leave", "show"]
+      const subs = ["create", "join", "show"]
       cands = parts.length === 2 || (parts.length === 1 && endsWithSpace) ? subs.filter((s) => s.startsWith(sub)) : []
     } else if (cmd === "profile") {
       const sub = endsWithSpace ? "" : currentArg
@@ -923,10 +721,11 @@ function CTFTerminal() {
       const cmd = parts[0]
       const args = parts.slice(1)
 
-      setHistory((h) => [...h, { type: "input", text: `${prompt} ${line}` }])
+      setHistory((h) => [...h, { type: "input", text: `${prompt} ${maskSecret(line)}` }])
       setCmdHistory((h) => {
-        if (h[h.length - 1] === line) return h
-        return [...h, line].slice(-200)
+        const safe = h.filter((l) => !SECRET_COMMAND.test(l))
+        if (SECRET_COMMAND.test(line) || safe[safe.length - 1] === line) return safe
+        return [...safe, line].slice(-200)
       })
       setCmdIndex(-1)
 
@@ -956,8 +755,7 @@ function CTFTerminal() {
           doLeaderboard,
           doTeams,
           doReload: async () => {
-            await reloadData()
-            await fetchSummary()
+            await refreshAll()
             return "Reloaded CTF data."
           },
           doTeam,
@@ -992,12 +790,9 @@ function CTFTerminal() {
       doProfile,
       doAuth,
       doExport,
-      reloadData,
-      fetchSummary,
+      doExport,
+      refreshAll,
       displayIdentity,
-      session,
-      summary?.displayName,
-      isOnRealTeam,
     ],
   )
 
@@ -1046,17 +841,12 @@ function CTFTerminal() {
           <header className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between border-b border-emerald-800 px-3 py-2">
             <div className="text-emerald-400 text-sm">{DEFAULT_HOST} Terminal</div>
             <div className="text-emerald-500 text-xs">
-              {session
-                ? `Signed in: ${displayIdentity} · Team: ${currentTeam.startsWith("guest_") ? "individual" : currentTeam}`
-                : "Guest mode"}
+              {account ? `Signed in: ${displayIdentity} · Team: ${teamName}` : "Guest mode"}
               {" · "}
               Score: <span className="text-emerald-300">{scoreDisplay}</span>
               {" · "}
               Solved: <span className="text-emerald-300">{solvedCountDisplay}</span>
-              {session && !summary?.displayName && <span className="text-amber-400"> · ⚠️ Set display name!</span>}
-              {session && summary?.displayName && !isOnRealTeam && (
-                <span className="text-amber-400"> · ⚠️ Join team for leaderboard!</span>
-              )}
+              {account && !account.team && <span className="text-amber-400"> · ⚠️ Join a team to compete!</span>}
             </div>
           </header>
           <section
@@ -1102,13 +892,11 @@ function CTFTerminal() {
             <div ref={termEndRef} />
           </section>
           <footer className="border-t border-emerald-800 px-3 py-2 text-[11px] text-emerald-600">
-            {session
-              ? summary?.displayName
-                ? isOnRealTeam
-                  ? "Ready to compete! Just use challenge <challenge-id> -s editaCTF{flag} to submit"
-                  : "Individual mode. Create/join a team to appear on leaderboard: team create <name> <password>"
-                : "Set your display name with 'profile name <your_name>' to submit flags."
-              : "Register with 'auth register <email> <password>' to start competing."}
+            {account
+              ? account.team
+                ? "Ready to compete! Use challenge <challenge-id> -s editaCTF{flag} to submit"
+                : "Create or join a team to compete: team create <name> <password>"
+              : "Register with 'auth register <name> <email> <password>' to start competing."}
           </footer>
         </div>
       </div>

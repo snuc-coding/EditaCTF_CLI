@@ -22,7 +22,7 @@ export type CliContext = {
   doReload?: () => Promise<string>;
   doTeam?: (action?: string, a?: string, b?: string) => Promise<string>;
   doProfile?: (action?: string, ...rest: string[]) => Promise<string>;
-  doAuth?: (action: string, a?: string, b?: string) => Promise<string>;
+  doAuth?: (action: string, a?: string, b?: string, c?: string) => Promise<string>;
 };
 
 // Command Factories
@@ -281,16 +281,6 @@ const makeTeamCommand: CommandFactory = function(ctx) {
     },
   });
 
-  const leaveCmd = command({
-    name: 'leave',
-    description: 'Leave current team',
-    args: {},
-    handler: async function() {
-      if (!ctx.doTeam) return 'team: not implemented';
-      return await ctx.doTeam('leave');
-    },
-  });
-
   const showCmd = command({
     name: 'show',
     description: 'Show current team info',
@@ -303,8 +293,8 @@ const makeTeamCommand: CommandFactory = function(ctx) {
 
   return subcommands({
     name: 'team',
-    description: 'Team management (create, join, leave, show)',
-    cmds: { create: createCmd, join: joinCmd, leave: leaveCmd, show: showCmd },
+    description: 'Team management (create, join, show)',
+    cmds: { create: createCmd, join: joinCmd, show: showCmd },
   });
 };
 
@@ -343,12 +333,13 @@ const makeAuthCommand: CommandFactory = function(ctx) {
     name: 'register',
     description: 'Register a new account',
     args: {
+      name: positional({ type: string, description: 'Username (no spaces)', displayName: 'name' }),
       email: positional({ type: string, description: 'Email address', displayName: 'email' }),
       password: positional({ type: string, description: 'Password', displayName: 'password' }),
     },
-    handler: async function(args: { email: string; password: string }) {
+    handler: async function(args: { name: string; email: string; password: string }) {
       if (!ctx.doAuth) return 'auth: not implemented';
-      return await ctx.doAuth('register', args.email, args.password);
+      return await ctx.doAuth('register', args.name, args.email, args.password);
     },
   });
 
@@ -356,7 +347,7 @@ const makeAuthCommand: CommandFactory = function(ctx) {
     name: 'login',
     description: 'Login to your account',
     args: {
-      email: positional({ type: string, description: 'Email address', displayName: 'email' }),
+      email: positional({ type: string, description: 'Username or email', displayName: 'name-or-email' }),
       password: positional({ type: string, description: 'Password', displayName: 'password' }),
     },
     handler: async function(args: { email: string; password: string }) {
@@ -561,12 +552,10 @@ export async function runCli(raw: string, ctx: CliContext): Promise<string> {
       argObj = { command: 'create', args: { name: args[1], password: args[2] } };
     } else if (subCmd === 'join') {
       argObj = { command: 'join', args: { name: args[1], password: args[2] } };
-    } else if (subCmd === 'leave') {
-      argObj = { command: 'leave', args: {} };
-    } else if (subCmd === 'show') {
+    } else if (subCmd === 'show' || !subCmd) {
       argObj = { command: 'show', args: {} };
     } else {
-      return `team: unknown subcommand '${subCmd}'. Use: create, join, leave, show`;
+      return `team: unknown subcommand '${subCmd}'. Use: create, join, show`;
     }
   } else if (cmdName === 'profile') {
     // Subcommand: profile <subcommand> [args]
@@ -584,7 +573,7 @@ export async function runCli(raw: string, ctx: CliContext): Promise<string> {
     // Subcommand: auth <subcommand> [args]
     const subCmd = args[0];
     if (subCmd === 'register') {
-      argObj = { command: 'register', args: { email: args[1], password: args[2] } };
+      argObj = { command: 'register', args: { name: args[1], email: args[2], password: args[3] } };
     } else if (subCmd === 'login') {
       argObj = { command: 'login', args: { email: args[1], password: args[2] } };
     } else if (subCmd === 'logout') {

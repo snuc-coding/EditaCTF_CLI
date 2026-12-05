@@ -12,6 +12,16 @@ export type ChallengeDetail = {
   hints: { id: number; cost: number; content: string | null }[]
 }
 
+export type User = { id: number; name: string; email: string; teamId: number | null }
+
+export type Account = {
+  user: User
+  team: { name: string; score: number | null; members: string[]; solvedIds: number[] } | null
+  userSolvedIds: number[]
+}
+
+export type Attempt = { status: string; message: string }
+
 export class CtfdError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -25,6 +35,22 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
 function tagValues(tags: unknown): string[] {
   if (!Array.isArray(tags)) return []
   return tags.map((t: any) => String(typeof t === "string" ? t : (t?.value ?? "")))
+}
+
+const ENTITIES: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#34;": '"', "&#39;": "'" }
+
+// CTFd's auth and team forms report problems only as alerts in the returned page.
+function formErrors(html: string): string[] {
+  return [...html.matchAll(/class="alert alert-danger[^"]*"[^>]*>([\s\S]*?)<\/div>/g)]
+    .map((m) =>
+      m[1]
+        .replace(/<button[\s\S]*?<\/button>/g, "")
+        .replace(/<[^>]*>/g, "")
+        .replace(/&(amp|lt|gt|quot|#34|#39);/g, (e) => ENTITIES[e])
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .filter(Boolean)
 }
 
 function tagged(tags: string[], prefix: string): string | undefined {
@@ -47,7 +73,11 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
           : res.status === 429
             ? "too many requests. Wait a moment and retry."
             : `request failed (HTTP ${res.status})`
-      throw new CtfdError(res.status, fallback)
+      // Validation errors look like { errors: { name: ["..."] } }.
+      const detail = Object.values(body?.errors ?? {})
+        .flat()
+        .join(" ")
+      throw new CtfdError(res.status, detail || fallback)
     }
     return body
   }
@@ -135,7 +165,109 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
       .sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.name.localeCompare(b.name))
   }
 
-  return { listChallenges, getChallenge, readHint, unlockHint, leaderboard, teams }
+  // Submits one of CTFd's HTML forms. Success is a redirect; failure re-renders the page.
+  async function submitForm(path: string, fields: Record<string, string>): Promise<void> {
+    const body = new URLSearchParams({ ...fields, nonce: await nonce() }).toString()
+    const res = await doFetch(`${base}${path}`, {
+      method: "POST",
+      credentials: "same-origin",
+      // Browsers hide the redirect behind an opaque response, which is all we need.
+      redirect: "manual",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    })
+    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) return
+    if (res.status === 429) throw new CtfdError(429, "too many attempts. Wait a moment and retry.")
+    const errors = formErrors(await res.text())
+    throw new CtfdError(res.status, errors.join(" ") || `rejected by CTFd (HTTP ${res.status})`)
+  }
+
+  const register = (name: string, email: string, password: string) =>
+    submitForm("/register", { name, email, password })
+
+  const login = (nameOrEmail: string, password: string) => submitForm("/login", { name: nameOrEmail, password })
+
+  async function logout(): Promise<void> {
+    await doFetch(`${base}/logout`, { credentials: "same-origin", redirect: "manual" })
+  }
+
+  const createTeam = (name: string, password: string) => submitForm("/teams/new", { name, password })
+
+  const joinTeam = (name: string, password: string) => submitForm("/teams/join", { name, password })
+
+  // null means logged out.
+  async function me(): Promise<User | null> {
+    try {
+      const { data } = await request("/users/me")
+      return { id: Number(data.id), name: String(data.name), email: String(data.email ?? ""), teamId: data.team_id ?? null }
+    } catch (e) {
+      if (e instanceof CtfdError && (e.status === 401 || e.status === 403)) return null
+      throw e
+    }
+  }
+
+  async function account(): Promise<Account | null> {
+    const user = await me()
+    if (!user) return null
+    const solvedIds = async (path: string) =>
+      ((await request(path)).data as any[]).map((s) => Number(s.challenge_id))
+    // Visibility settings can hide parts of this, so each piece fails on its own.
+    const userSolvedIds = await solvedIds("/users/me/solves").catch(() => [])
+    if (!user.teamId) return { user, team: null, userSolvedIds }
+    const [{ data }, teamSolved] = await Promise.all([
+      request("/teams/me"),
+      solvedIds("/teams/me/solves").catch(() => []),
+    ])
+    const members = await Promise.all(
+      ((data.members ?? []) as number[]).map((id) =>
+        request(`/users/${id}`).then(
+          (r) => String(r.data.name),
+          () => `user #${id}`,
+        ),
+      ),
+    )
+    const score = typeof data.score === "number" ? data.score : null
+    return { user, team: { name: String(data.name), score, members, solvedIds: teamSolved }, userSolvedIds }
+  }
+
+  async function setName(name: string): Promise<void> {
+    const token = await nonce()
+    await request("/users/me", { method: "PATCH", headers: { "CSRF-Token": token }, body: JSON.stringify({ name }) })
+  }
+
+  // Wrong, rate-limited and paused submissions come back with error statuses
+  // but still carry a verdict, so this does not go through request().
+  async function attempt(ctfdId: number, flag: string): Promise<Attempt> {
+    const res = await doFetch(`${base}/api/v1/challenges/attempt`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "CSRF-Token": await nonce() },
+      body: JSON.stringify({ challenge_id: ctfdId, submission: flag }),
+    })
+    const body: any = await res.json().catch(() => null)
+    if (typeof body?.data?.status !== "string") {
+      throw new CtfdError(res.status, res.status === 403 ? "not allowed. Join a team first." : `submission failed (HTTP ${res.status})`)
+    }
+    return { status: body.data.status, message: String(body.data.message ?? "") }
+  }
+
+  return {
+    listChallenges,
+    getChallenge,
+    readHint,
+    unlockHint,
+    leaderboard,
+    teams,
+    register,
+    login,
+    logout,
+    createTeam,
+    joinTeam,
+    me,
+    account,
+    setName,
+    attempt,
+  }
 }
 
 export type Ctfd = ReturnType<typeof createCtfd>

@@ -26,25 +26,39 @@ function browser() {
   }
 }
 
-async function form(f: ReturnType<typeof browser>, path: string, fields: Record<string, string>) {
-  const html = await (await f(base + path)).text()
-  const nonce = /['"]csrfNonce['"]:\s*['"]([0-9a-f]+)/.exec(html)![1]
-  return f(base + path, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ ...fields, nonce }).toString(),
-  })
-}
-
 const anonymous = createCtfd({ base, fetch: browser() })
 const denied = await anonymous.listChallenges().then(() => null, (e) => e)
 check("logged-out listing of private challenges is a readable error", denied?.status === 403, String(denied))
 
-const session = browser()
+const failsWith = (p: Promise<unknown>) => p.then(() => "", (e) => String(e.message))
+
+const ctfd = createCtfd({ base, fetch: browser() })
 const password = randomBytes(16).toString("hex")
-check("register", (await form(session, "/register", { name: "carol", email: "carol@example.com", password })).status === 302)
-check("create team", (await form(session, "/teams/new", { name: "team-two", password })).status === 302)
-const ctfd = createCtfd({ base, fetch: session })
+check("logged out: me() is null", (await ctfd.me()) === null)
+await ctfd.register("carol", "carol@example.com", password)
+check("register logs in", (await ctfd.me())?.name === "carol")
+check("account without a team", (await ctfd.account())?.team === null)
+
+await ctfd.logout()
+check("logout", (await ctfd.me()) === null)
+const badLogin = await failsWith(ctfd.login("carol", "wrong-password"))
+check("wrong password shows CTFd's message", /incorrect/i.test(badLogin), badLogin)
+await ctfd.login("carol@example.com", password)
+check("login by email", (await ctfd.me())?.name === "carol")
+
+const taken = await failsWith(createCtfd({ base, fetch: browser() }).register("carol", "other@example.com", password))
+check("duplicate name shows CTFd's message", /taken/i.test(taken), taken)
+
+const badJoin = await failsWith(ctfd.joinTeam("team-one", "wrong-password"))
+check("wrong team password shows CTFd's message", badJoin && !/HTTP/.test(badJoin), badJoin)
+await ctfd.createTeam("team-two", password)
+const account = await ctfd.account()
+check("create team", account?.team?.name === "team-two" && account.team.members[0] === "carol", account)
+
+await ctfd.setName("carol2")
+check("change display name", (await ctfd.me())?.name === "carol2")
+const clash = await failsWith(ctfd.setName("bob"))
+check("taken display name shows CTFd's message", /taken/i.test(clash), clash)
 
 const list = await ctfd.listChallenges()
 const c = list[0]
@@ -63,6 +77,22 @@ const board = await ctfd.leaderboard()
 check("leaderboard", board[0]?.team === "team-one" && board[0].score === 100 && board[0].rank === 1, board)
 const teams = await ctfd.teams()
 check("teams with scores", teams.length === 2 && teams[0].score === 100 && teams[1].score === 0, teams)
+
+const wrong = await ctfd.attempt(c.ctfdId, "editaCTF{nope}")
+check("wrong flag", wrong.status === "incorrect", wrong)
+const right = await ctfd.attempt(c.ctfdId, "editaCTF{phase0}")
+check("correct flag", right.status === "correct", right)
+const again = await ctfd.attempt(c.ctfdId, "editaCTF{phase0}")
+check("repeat flag", again.status === "already_solved", again)
+const after = await ctfd.account()
+check("solve and score show on the account", after?.team?.score === 100 && after.team.solvedIds.includes(c.ctfdId) && after.userSolvedIds.includes(c.ctfdId), after)
+const loggedOut = await anonymous.attempt(c.ctfdId, "editaCTF{phase0}").then((r) => r.status, (e) => `error ${e.status}`)
+check("logged-out submission is refused", /authentication_required|error 40/.test(loggedOut), loggedOut)
+
+const joiner = createCtfd({ base, fetch: browser() })
+await joiner.register("dave", "dave@example.com", password)
+await joiner.joinTeam("team-two", password)
+check("join team", (await joiner.account())?.team?.members.length === 2)
 
 const root = buildFs(list)
 const challenges = root.children!.find((n) => n.name === "challenges")!
