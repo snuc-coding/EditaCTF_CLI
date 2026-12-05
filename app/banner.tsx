@@ -1,4 +1,4 @@
-// The welcome screen: a fastfetch-style summary beside the EditaCTF mark, then
+// The welcome screen: a system-fetch style summary beside the EditaCTF mark, then
 // ways in for people who would rather not guess commands.
 import type { Theme } from "@/lib/theme"
 

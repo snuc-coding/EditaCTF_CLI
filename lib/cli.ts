@@ -9,6 +9,7 @@ export type CliContext = {
   doDate?: () => string;
   doTheme?: (name?: string) => string;
   doFetch?: () => string;
+  doExit?: () => Promise<string>;
   doLs: (target?: string) => string;
   doChallenge?: (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean }) => Promise<string>;
   doChallenges?: (opts: { filter?: string; all?: boolean; json?: boolean }) => string;
@@ -394,14 +395,26 @@ const makeThemeCommand: CommandFactory = function(ctx) {
   });
 };
 
-const makeFastfetchCommand: CommandFactory = function(ctx) {
+const makeFetchCommand: CommandFactory = function(ctx) {
   return command({
-    name: 'fastfetch',
+    name: 'fetch',
     description: 'Show the welcome banner again',
     args: {},
     handler: function() {
-      if (!ctx.doFetch) return 'fastfetch: not implemented';
+      if (!ctx.doFetch) return 'fetch: not implemented';
       return ctx.doFetch();
+    },
+  });
+};
+
+const makeExitCommand: CommandFactory = function(ctx) {
+  return command({
+    name: 'exit',
+    description: 'Close the terminal',
+    args: {},
+    handler: async function() {
+      if (!ctx.doExit) return 'exit: not implemented';
+      return await ctx.doExit();
     },
   });
 };
@@ -428,7 +441,8 @@ const commandMap: Record<string, CommandFactory> = {
   profile: makeProfileCommand,
   auth: makeAuthCommand,
   theme: makeThemeCommand,
-  fastfetch: makeFastfetchCommand,
+  fetch: makeFetchCommand,
+  exit: makeExitCommand,
 };
 
 // Export list of available commands
@@ -471,7 +485,8 @@ const USAGE: Record<string, [string, string][]> = {
     ['challenges --json', 'Output as JSON'],
   ],
   clear: [['clear', 'Clear the terminal']],
-  fastfetch: [['fastfetch', 'Show the welcome banner again']],
+  fetch: [['fetch', 'Show the welcome banner again']],
+  exit: [['exit', 'Close the terminal, after asking']],
   theme: [
     ['theme [list]', 'List colour themes'],
     ['theme <name>', 'Switch theme; remembered in this browser'],

@@ -9,6 +9,7 @@ import { applyTheme, DEFAULT_THEME, findTheme, THEMES } from "@/lib/theme"
 import { isSecretCommand, maskSecret, quoteArg, tokenize } from "@/lib/tokenize"
 import { table } from "table"
 import Banner from "@/app/banner"
+import { ClosedScreen, ExitDialog } from "@/app/exit"
 
 import type { FsNode, ChallengeMeta, TerminalLine } from "@/app/types"
 
@@ -84,6 +85,9 @@ export default function Terminal() {
   // Set while a running command waits for a password
   const [secretPrompt, setSecretPrompt] = useState<{ label: string; resolve: (value: string | null) => void } | null>(null)
   const [secret, setSecret] = useState("")
+  // Set while `exit` waits for confirmation
+  const [exitPrompt, setExitPrompt] = useState<{ resolve: (leave: boolean) => void } | null>(null)
+  const [closed, setClosed] = useState(false)
   const [cwd, setCwd] = useLocalStorage<string[]>("edita-ctf:cwd", [])
   const [fsRoot, setFsRoot] = useState<FsNode | null>(null)
   // Cache for file contents: { [path]: content }
@@ -235,6 +239,16 @@ export default function Terminal() {
 
   const doFetch = useCallback(() => {
     setHistory((h) => [...h, BANNER])
+    return ""
+  }, [])
+
+  const doExit = useCallback(async () => {
+    const leave = await new Promise<boolean>((resolve) => setExitPrompt({ resolve }))
+    setExitPrompt(null)
+    if (!leave) return "exit: cancelled"
+    // Browsers only honour this for tabs a script opened; otherwise show the closed screen
+    window.close()
+    setClosed(true)
     return ""
   }, [])
 
@@ -808,6 +822,7 @@ export default function Terminal() {
           doAuth,
           doTheme,
           doFetch,
+          doExit,
         }
         out = await runCli(line, cliContext)
       } catch {
@@ -838,6 +853,7 @@ export default function Terminal() {
       doAuth,
       doTheme,
       doFetch,
+      doExit,
       doExport,
       refreshAll,
       displayIdentity,
@@ -847,6 +863,8 @@ export default function Terminal() {
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (["Enter", "Escape", "ArrowUp", "ArrowDown"].includes(e.key)) setSuggestions([])
     if (e.key === "Enter") {
+      // Otherwise the same keystroke can go on to press a button the command focuses
+      e.preventDefault()
       const val = input
       setInput("")
       handleCommand(val)
@@ -881,6 +899,8 @@ export default function Terminal() {
     : account
       ? "none yet"
       : "log in to see"
+
+  if (closed) return <ClosedScreen onReopen={() => setClosed(false)} />
 
   return (
     <main className="backdrop flex min-h-[100dvh] items-center justify-center px-2 py-2 md:px-4 md:py-6 text-term-fg">
@@ -1006,6 +1026,7 @@ export default function Terminal() {
           </footer>
         </div>
       </div>
+      {exitPrompt && <ExitDialog onAnswer={exitPrompt.resolve} />}
     </main>
   )
 }
