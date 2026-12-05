@@ -20,7 +20,6 @@ export type ChallengeMeta = {
   category: string
   points: number
   difficulty: "easy" | "medium" | "hard" | string
-  daily?: boolean
   solved?: boolean
 }
 

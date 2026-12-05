@@ -75,7 +75,6 @@ Manage challenges in CTFd. The UI reads these tags:
 |---|---|
 | `slug:<name>` | ID used in terminal commands; the numeric CTFd ID otherwise |
 | `difficulty:<level>` | Shown in listings |
-| `daily` | Also listed under `/daily` |
 
 Run CTFd in teams mode. For container challenges, put the connection command in
 `connection_info`:

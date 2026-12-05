@@ -3,7 +3,6 @@
   "category": "pwn",
   "value": 150,
   "difficulty": "easy",
-  "daily": true,
   "description": "Only administrators get the flag. You are not one. Yet.",
   "hint": "What sits next to the name buffer in memory?",
   "flag": "editaCTF{dummy_overflowed_the_flag}",

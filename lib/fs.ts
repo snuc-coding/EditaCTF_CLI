@@ -11,7 +11,6 @@ function file(parent: string, name: string, source: FsNode["source"]): FsNode {
 
 export function buildFs(challenges: ChallengeMeta[]): FsNode {
   const categories = new Map<string, FsNode>()
-  const daily = dir("daily", "/daily")
   for (const c of challenges) {
     let category = categories.get(c.category)
     if (!category) {
@@ -26,13 +25,11 @@ export function buildFs(challenges: ChallengeMeta[]): FsNode {
         file(path, "hints.txt", { kind: "hints", id: c.id }),
       ]),
     )
-    if (c.daily) daily.children!.push(file("/daily", `${c.id}.txt`, { kind: "challenge", id: c.id }))
   }
   return dir("/", "/", [
     file("/", "rules.txt", { kind: "rules" }),
     file("/", "leaderboard.json", { kind: "leaderboard" }),
     file("/", "teams.json", { kind: "teams" }),
     dir("challenges", "/challenges", [...categories.values()]),
-    daily,
   ])
 }

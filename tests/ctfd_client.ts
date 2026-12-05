@@ -62,7 +62,7 @@ check("taken display name shows CTFd's message", /taken/i.test(clash), clash)
 
 const list = await ctfd.listChallenges()
 const c = list[0]
-check("slug, difficulty and daily come from tags", c?.id === "ret2win" && c.difficulty === "easy" && c.daily, c)
+check("slug and difficulty come from tags", c?.id === "ret2win" && c.difficulty === "easy", c)
 check("unsolved for a new team", c?.solved === false, c)
 
 const detail = await ctfd.getChallenge(c.ctfdId)

@@ -3,7 +3,6 @@
   "category": "crypto",
   "value": 100,
   "difficulty": "easy",
-  "daily": false,
   "description": "Someone XORed the flag with a single byte. Recover it.",
   "hint": "You know how every flag begins.",
   "flag": "editaCTF{dummy_single_byte_xor}",

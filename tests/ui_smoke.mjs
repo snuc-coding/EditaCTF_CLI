@@ -7,7 +7,7 @@ import { openTerminal } from "./browser.mjs"
 
 const [dir, shot] = process.argv.slice(2)
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".txt": "text/plain" }
-const challenge = { id: 1, name: "ret2win", category: "pwn", value: 100, tags: [{ value: "slug:ret2win" }, { value: "daily" }] }
+const challenge = { id: 1, name: "ret2win", category: "pwn", value: 100, tags: [{ value: "slug:ret2win" }] }
 const api = {
   "/api/v1/challenges": [challenge],
   "/api/v1/challenges/1": { ...challenge, tags: [], description: "beginner", connection_info: "websocat wss://x", files: ["/files/a/chall"], hints: [] },
@@ -53,6 +53,7 @@ try {
   expect("help", (await run("help")).includes("Available commands:"))
   expect("help <command>", (await run("help challenge")).toLowerCase().includes("submit"))
   expect("ls", (await run("ls")).includes("challenges/"))
+  expect("no daily directory", !(await run("ls")).includes("daily"))
   expect("ls colours directories", (await evaluate(`!!document.querySelector("section span.text-term-dir")`)))
   expect("challenge list table", /ret2win.*pwn.*100/.test(await run("challenges")))
   expect("challenge detail", (await run("challenge ret2win")).includes("websocat wss://x"))

@@ -314,14 +314,13 @@ export default function Terminal() {
         return JSON.stringify({ challenges: list, total: list.length })
       }
 
-      const headers = ["ID", "Name", "Category", "Points", "Difficulty", "Daily"]
+      const headers = ["ID", "Name", "Category", "Points", "Difficulty"]
       const rows = list.map((c) => [
         c.id,
         c.name,
         c.category,
         String(c.points),
-        c.difficulty,
-        c.daily ? "yes" : "no"
+        c.difficulty
       ])
 
       const output = createTable(headers, rows)
@@ -404,7 +403,6 @@ export default function Terminal() {
         `Category: ${c.category}`,
         `Points: ${c.points}`,
         `Difficulty: ${c.difficulty}`,
-        `Daily: ${c.daily ? "yes" : "no"}`,
         "",
         `Use 'challenge ${c.id}' to view full details and files.`,
         `Use 'challenge ${c.id} -i' to reveal a hint.`,

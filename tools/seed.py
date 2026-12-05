@@ -65,7 +65,7 @@ for d in dirs:
         challenge["connection_info"] = f"websocat --binary --ping-interval 30 {scheme}://{site.netloc}/pwn/{slug}"
     cid = call("POST", "/challenges", challenge)["data"]["id"]
     call("POST", "/flags", {"challenge_id": cid, "content": m["flag"], "type": "static"})
-    for tag in [f"slug:{slug}", f"difficulty:{m['difficulty']}"] + (["daily"] if m.get("daily") else []):
+    for tag in [f"slug:{slug}", f"difficulty:{m['difficulty']}"]:
         call("POST", "/tags", {"challenge_id": cid, "value": tag})
     if m.get("hint"):
         call("POST", "/hints", {"challenge_id": cid, "content": m["hint"], "cost": 0})

@@ -106,7 +106,6 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
           category: String(c.category || "misc").replace(/\//g, "-"),
           points: Number(c.value ?? 0),
           difficulty: tagged(tags, "difficulty:") ?? "-",
-          daily: tags.includes("daily"),
           solved: Boolean(c.solved_by_me),
         }
       })

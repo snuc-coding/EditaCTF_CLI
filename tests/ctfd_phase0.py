@@ -70,7 +70,7 @@ check("admin creates challenge with connection_info", s == 200, (s, r))
 cid = r["data"]["id"]
 s, r = admin.api("POST", "/flags", {"challenge_id": cid, "content": "editaCTF{phase0}", "type": "static"})
 check("admin adds flag", s == 200, (s, r))
-for tag in ("slug:ret2win", "difficulty:easy", "daily"):
+for tag in ("slug:ret2win", "difficulty:easy"):
     s, r = admin.api("POST", "/tags", {"challenge_id": cid, "value": tag})
     check(f"admin adds tag {tag}", s == 200, (s, r))
 s, r = admin.api("POST", "/hints", {"challenge_id": cid, "content": "find win()", "cost": 0})

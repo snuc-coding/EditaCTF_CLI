@@ -3,7 +3,6 @@
   "category": "rev",
   "value": 150,
   "difficulty": "easy",
-  "daily": false,
   "description": "This x86-64 program prints the flag if you give it the right password.",
   "hint": "The password is compared byte by byte; look at what it is compared with.",
   "flag": "editaCTF{dummy_reversed_it}",
