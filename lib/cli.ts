@@ -1,5 +1,6 @@
 import { command, option, flag, positional, subcommands } from 'cmd-ts';
 import { string, optional as optionalString } from 'cmd-ts/dist/esm/types';
+import { tokenize } from './tokenize';
 
 type Command = typeof command extends (args: any) => any ? (args: any) => any : never;
 type CommandFactory = (ctx: CliContext) => ReturnType<Command>;
@@ -422,7 +423,7 @@ function formatCommandList(ctx: CliContext): string {
     const desc = entry.description || 'No description available.';
     lines.push(`  ${entry.name.padEnd(widest)}  ${desc}`);
   }
-  lines.push('', "Use 'help <command>' for detailed info.");
+  lines.push('', "Use 'help <command>' for detailed info.", 'Quote arguments that contain spaces: team create "Null Pointers" "my password"');
   return lines.join('\n');
 }
 
@@ -480,12 +481,21 @@ function stripAnsi(value: string): string {
 
 // CLI Runner
 export async function runCli(raw: string, ctx: CliContext): Promise<string> {
-  const parts = raw.trim().split(/\s+/);
-  const cmdName = parts[0];
+  const { tokens, unterminated } = tokenize(raw);
+  if (unterminated) return 'syntax error: missing closing "';
+  const parts = tokens.map((t) => t.value);
+  const cmdName = parts[0] ?? '';
   const args = parts.slice(1);
   const factory = commandMap[cmdName];
   if (!factory) return `${cmdName}: command not found`;
   const cmd = factory(ctx);
+
+  // Refuse extra words instead of silently dropping the end of an unquoted value.
+  const maxArgs: Record<string, number> = { 'auth register': 4, 'auth login': 3, 'team create': 3, 'team join': 3 };
+  const limit = maxArgs[`${cmdName} ${args[0]}`];
+  if (limit !== undefined && args.length > limit) {
+    return `${cmdName} ${args[0]}: too many arguments. Quote values that contain spaces, like "two words".`;
+  }
 
   let argObj: any = {};
   if (cmdName === 'ls') {
@@ -504,25 +514,24 @@ export async function runCli(raw: string, ctx: CliContext): Promise<string> {
   } else if (cmdName === 'date') {
     argObj = {};
   } else if (cmdName === 'challenge') {
-    // Filter out flags to get the challenge ID
-    const challengeId = args.find((a) => !a.startsWith('-'));
-    // Check for -s flag with value: -s editaCTF{...} or --submit=editaCTF{...}
+    // -s <flag> or --submit=<flag>; the challenge id is the first other non-option
     let submitValue: string | undefined;
-    const submitFlagIndex = args.findIndex((a) => a === '-s' || a === '--submit');
-    if (submitFlagIndex !== -1 && args[submitFlagIndex + 1] && !args[submitFlagIndex + 1].startsWith('-')) {
-      submitValue = args[submitFlagIndex + 1];
+    const submitIndex = args.findIndex((a) => a === '-s' || a === '--submit');
+    if (submitIndex !== -1) {
+      submitValue = args[submitIndex + 1];
     } else {
-      submitValue = args.find((a) => a.startsWith('--submit='))?.split('=')[1];
+      submitValue = args.find((a) => a.startsWith('--submit='))?.slice('--submit='.length);
     }
     argObj = {
-      id: challengeId,
+      id: args.find((a, i) => !a.startsWith('-') && !(submitIndex !== -1 && i === submitIndex + 1)),
       hint: args.includes('--hint') || args.includes('-i'),
       submit: submitValue,
       unlock: args.includes('--unlock'),
     };
   } else if (cmdName === 'challenges') {
+    const filterIndex = args.findIndex((a) => a === '-f' || a === '--filter');
     argObj = {
-      filter: args.find((a) => !a.startsWith('--')) || '',
+      filter: (filterIndex !== -1 ? args[filterIndex + 1] : args.find((a) => !a.startsWith('-'))) || '',
       all: args.includes('--all'),
       json: args.includes('--json'),
       help: args.includes('--help'),

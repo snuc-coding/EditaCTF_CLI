@@ -8,6 +8,7 @@ import { runCli, type CliContext, COMMANDS } from "@/lib/cli"
 import { createCtfd, type Account, type ChallengeDetail } from "@/lib/ctfd"
 import { buildFs } from "@/lib/fs"
 import { renderLine } from "@/lib/render"
+import { isSecretCommand, maskSecret, quoteArg, tokenize } from "@/lib/tokenize"
 import { table } from "table"
 
 import type { FsNode, ChallengeMeta, TerminalLine } from "@/app/types"
@@ -17,10 +18,6 @@ const DEFAULT_HOST = "EditaCTF"
 const ctfd = createCtfd()
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : "unknown error")
-// Lines carrying a password are masked on screen and never saved to history.
-const SECRET_COMMAND = /^\s*(auth\s+(login|register)|team\s+(create|join))\s/
-const maskSecret = (line: string) => (SECRET_COMMAND.test(line) ? line.replace(/\S+\s*$/, "********") : line)
-
 // Helper function to create tabulated output
 function createTable(headers: string[], rows: string[][]): string {
   const data = [headers, ...rows]
@@ -264,19 +261,11 @@ function CTFTerminal() {
   }, [])
 
   const doChallenges = useCallback(
-    (arg?: string) => {
+    (opts: { filter?: string; all?: boolean; json?: boolean }) => {
       if (!challenges || challenges.length === 0) return "No challenges available."
 
-      let filter: string | undefined = undefined
-      let outputJson = false
-      if (arg && arg.trim().length > 0) {
-        const parts = arg.split(/\s+/).filter(Boolean)
-        const flagSet = new Set(parts.filter((p) => p.startsWith("--")))
-        const nonFlags = parts.filter((p) => !p.startsWith("--"))
-        if (nonFlags.length > 0) filter = nonFlags[0]
-        if (flagSet.has("--all")) filter = undefined
-        if (flagSet.has("--json")) outputJson = true
-      }
+      const filter = opts.all ? undefined : opts.filter || undefined
+      const outputJson = Boolean(opts.json)
 
       let list = challenges
       if (filter) {
@@ -654,8 +643,9 @@ function CTFTerminal() {
 
   const completeInput = useCallback(() => {
     const text = input
-    const parts = text.split(" ").filter((p) => p.length > 0)
-    const endsWithSpace = /\s$/.test(text)
+    const { tokens, unterminated } = tokenize(text)
+    const parts = tokens.map((t) => t.value)
+    const endsWithSpace = !unterminated && /\s$/.test(text)
 
     // Check if we're typing a challenge ID (first word, no spaces yet)
     if (parts.length === 1 && !endsWithSpace) {
@@ -683,7 +673,7 @@ function CTFTerminal() {
 
     const cmd = parts[0]
     const currentArg = endsWithSpace ? "" : parts[parts.length - 1]
-    const before = parts.slice(0, endsWithSpace ? parts.length : parts.length - 1).join(" ")
+    const before = (endsWithSpace ? text : text.slice(0, tokens[tokens.length - 1].start)).trimEnd()
     let cands: string[] = []
 
     if (["ls", "cd", "cat", "open"].includes(cmd)) {
@@ -704,11 +694,12 @@ function CTFTerminal() {
 
     if (cands.length === 0) return null
     if (cands.length === 1) {
-      const next = [before, cands[0]].filter(Boolean).join(" ")
+      const next = [before, quoteArg(cands[0])].filter(Boolean).join(" ")
       return { replace: next + " " }
     }
     const prefix = getCommonPrefix(cands)
-    const base = [before, prefix].filter(Boolean).join(" ")
+    // Leave the quote open so the next Tab continues inside it.
+    const base = [before, quoteArg(prefix, false)].filter(Boolean).join(" ")
     return { replace: base, suggestions: cands }
   }, [getChallengeCandidates, getCommandCandidates, getPathCandidates, input])
 
@@ -723,8 +714,8 @@ function CTFTerminal() {
 
       setHistory((h) => [...h, { type: "input", text: `${prompt} ${maskSecret(line)}` }])
       setCmdHistory((h) => {
-        const safe = h.filter((l) => !SECRET_COMMAND.test(l))
-        if (SECRET_COMMAND.test(line) || safe[safe.length - 1] === line) return safe
+        const safe = h.filter((l) => !isSecretCommand(l))
+        if (isSecretCommand(line) || safe[safe.length - 1] === line) return safe
         return [...safe, line].slice(-200)
       })
       setCmdIndex(-1)
@@ -735,15 +726,7 @@ function CTFTerminal() {
           doDate,
           doLs,
           doChallenge,
-          doChallenges: (opts) => {
-            const tokens: string[] = []
-            if (opts.filter) tokens.push(opts.filter)
-            if (opts.all) tokens.push("--all")
-            if (opts.json) tokens.push("--json")
-            if (opts.help) tokens.push("--help")
-            const arg = tokens.join(" ")
-            return doChallenges(tokens.length > 0 ? arg : undefined)
-          },
+          doChallenges,
           doClear,
           doCd,
           doCat,

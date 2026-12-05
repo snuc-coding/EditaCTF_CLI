@@ -1,0 +1,56 @@
+// Command line splitting with double-quoted arguments.
+//   team create "Null Pointers" "correct horse"
+// A quote only opens at the start of an argument or right after '=', so quotes
+// inside a flag stay literal. Inside quotes, \" and \\ are escapes.
+export type Token = { value: string; start: number }
+
+export function tokenize(line: string): { tokens: Token[]; unterminated: boolean } {
+  const tokens: Token[] = []
+  let current: Token | null = null
+  let quoted = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (quoted) {
+      if (ch === "\\" && (line[i + 1] === '"' || line[i + 1] === "\\")) current!.value += line[++i]
+      else if (ch === '"') quoted = false
+      else current!.value += ch
+    } else if (/\s/.test(ch)) {
+      if (current) tokens.push(current)
+      current = null
+    } else {
+      const opens = ch === '"' && (!current || current.value.endsWith("="))
+      current ??= { value: "", start: i }
+      if (opens) quoted = true
+      else current.value += ch
+    }
+  }
+  if (current) tokens.push(current)
+  return { tokens, unterminated: quoted }
+}
+
+// Writes a value back so that tokenize() reads it as one argument.
+export function quoteArg(value: string, close = true): string {
+  if (!/\s|^"/.test(value)) return value
+  return `"${value.replace(/[\\"]/g, "\\$&")}${close ? '"' : ""}`
+}
+
+// Index of the password argument in commands that take one.
+function passwordIndex(words: string[]): number | null {
+  const [cmd, sub] = words
+  if (cmd === "auth" && sub === "register") return 4
+  if (cmd === "auth" && sub === "login") return 3
+  if (cmd === "team" && (sub === "create" || sub === "join")) return 3
+  return null
+}
+
+export function isSecretCommand(line: string): boolean {
+  return passwordIndex(tokenize(line).tokens.map((t) => t.value)) !== null
+}
+
+// Hides the password and anything typed after it.
+export function maskSecret(line: string): string {
+  const { tokens } = tokenize(line)
+  const index = passwordIndex(tokens.map((t) => t.value))
+  if (index === null || !tokens[index]) return line
+  return line.slice(0, tokens[index].start) + "********"
+}
