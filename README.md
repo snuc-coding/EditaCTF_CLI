@@ -80,6 +80,19 @@ Run CTFd in teams mode. For container challenges, put the connection command in
 websocat --binary --ping-interval 30 wss://<site>/pwn/<slug>
 ```
 
+### Old (pre-CTFd) challenge files
+
+The original Supabase-backed platform served challenge downloads straight out of
+`public/<date>/`. Those directories were removed from the tree once CTFd took over file
+hosting, but they're still in history on `main` (as of commit `23ee7d3`) for migrating
+their content into CTFd. Pull one back with:
+
+```sh
+git show main:public/oct-22/chall > chall
+# or restore a whole directory
+git checkout main -- public/oct-22
+```
+
 ## Dummy challenges
 
 `challenges/*` holds five throwaway challenges for testing a deployment. Their flags are
