@@ -118,6 +118,33 @@ try {
   await key("Escape", 27)
   await sleep(200)
   expect("escape dismisses candidates", (await listed()).length === 0)
+  const usage = async (command, complaint) => {
+    await clear()
+    const out = await run(command)
+    expect(`usage shown for '${command}'`, out.includes(complaint) && out.includes("Usage:") && !out.includes("undefined"))
+  }
+  await usage("auth", "auth: missing subcommand")
+  await usage("auth bogus", "unknown subcommand 'bogus'")
+  await usage("auth login", "missing name or email")
+  await usage("auth register ada", "missing email")
+  await usage("team create", "missing team name")
+  await usage("profile name", "missing display name")
+  await usage("cat", "cat: missing file")
+  await usage("cat --refresh", "cat: missing file")
+  await usage("open", "open: missing file")
+  await usage("challenge", "missing challenge id")
+  await usage("challenge ret2win -s", "missing flag")
+  await usage("challenges -f", "missing filter text")
+  await usage("team --help", "team create <name>")
+  await usage("help auth", "auth login <name-or-email>")
+  for (const word of ["constructor", "toString", "__proto__"]) expect(`${word} is not a command`, (await run(word)).includes("command not found"))
+  expect("help for a non-command", (await run("help constructor")).includes("No detailed help"))
+  expect("--filter=text filters", (await run("challenges --filter=nomatch")).includes("No challenges found"))
+  expect("every command has help", await (async () => {
+    for (const name of ["date", "help", "ls", "cd", "cat", "export", "challenge", "challenges", "clear", "pwd", "whoami", "open", "rules", "leaderboard", "teams", "reload", "team", "profile", "auth"])
+      if (!(await run(`help ${name}`)).includes("Usage:")) return false
+    return true
+  })())
   expect(`no uncaught exceptions ${exceptions.join(" | ").slice(0, 300)}`, exceptions.length === 0)
 } finally {
   await page.close()
