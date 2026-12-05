@@ -16,6 +16,9 @@ Made by EditaCTF :)
 
 ## Build
 
+`nix develop` opens a shell with Node, pnpm and the test tools (Podman comes from the
+host). Without Nix, install them yourself.
+
 ```sh
 pnpm install
 pnpm build       # static site in out/ (index.html, assets/, and everything in public/)
