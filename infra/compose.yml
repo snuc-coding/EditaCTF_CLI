@@ -1,19 +1,10 @@
 # Podman. Build the UI and the base image first, from the repo root:
 #   pnpm build && podman build -t ctf-nsjail-base infra/nsjail-base
 # then:  cp infra/env.example infra/.env  (fill it in)
-#        podman-compose -f infra/compose.yml up -d
-x-challenge: &challenge
-  restart: unless-stopped
-  read_only: true
-  cap_add: [SYS_ADMIN]
-  security_opt:
-    - seccomp=unconfined
-    - unmask=/sys/fs/cgroup   # Podman: writable cgroups for per-jail limits
-  mem_limit: 4g
-  pids_limit: 1024
-  cpus: 2
-  networks: [challenges]
-
+#        podman-compose -f infra/compose.yml -f infra/compose.example.yml up -d --build
+#
+# This file is the platform only. Container challenges are added by further files
+# such as compose.example.yml (the NixOS module generates one).
 services:
   nginx:
     image: docker.io/library/nginx:stable-alpine
@@ -66,12 +57,6 @@ services:
     volumes:
       - ctfd-redis:/data
     networks: [data]
-
-  # One service per container challenge, named chal-<slug>.
-  chal-ret2win:
-    <<: *challenge
-    image: localhost/chal-ret2win
-    build: ../challenges/ret2win
 
 networks:
   front: {}

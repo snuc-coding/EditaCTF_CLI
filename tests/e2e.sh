@@ -20,7 +20,7 @@ SECRET_KEY=$(rand)
 HTTP_BIND=127.0.0.1:$PORT
 TRUSTED_PROXIES=$work/trusted.conf
 E
-compose() { podman-compose -p $PROJECT --env-file "$work/env" -f infra/compose.yml "$@"; }
+compose() { podman-compose -p $PROJECT --env-file "$work/env" -f infra/compose.yml -f infra/compose.example.yml "$@"; }
 fails=0
 check() { if [ "$2" = 0 ]; then echo "PASS $1"; else echo "FAIL $1 ${3:-}"; fails=$((fails + 1)); fi; }
 cleanup() { compose down -v > "$work/down.log" 2>&1; rm -rf "$work"; }

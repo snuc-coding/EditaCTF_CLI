@@ -1,0 +1,20 @@
+# The sample challenge (dummy flag). Copy this for your own challenges:
+# one service per challenge, named chal-<slug>.
+x-challenge: &challenge
+  restart: unless-stopped
+  read_only: true
+  cap_add: [SYS_ADMIN]
+  security_opt:
+    - seccomp=unconfined
+    - unmask=/sys/fs/cgroup   # Podman: writable cgroups for per-jail limits
+  mem_limit: 4g
+  pids_limit: 1024
+  cpus: 2
+  networks: [challenges]
+
+services:
+  chal-ret2win:
+    <<: *challenge
+    image: localhost/chal-ret2win
+    build: ../challenges/ret2win
+

@@ -35,7 +35,7 @@ disabled, and releases must be a week old before pnpm will resolve them
 pnpm install && pnpm build
 podman build -t ctf-nsjail-base infra/nsjail-base
 cp infra/env.example infra/.env          # set hostnames and secrets
-podman-compose -f infra/compose.yml up -d --build
+podman-compose -f infra/compose.yml -f infra/compose.example.yml up -d --build   # with the sample challenge
 ```
 
 nginx listens on `127.0.0.1:18081` over plain HTTP and expects TLS to end in front of it.
@@ -53,6 +53,12 @@ nginx listens on `127.0.0.1:18081` over plain HTTP and expects TLS to end in fro
 
   and make that proxy overwrite `CF-Connecting-IP` with the real player address.
 - Rootless containers stop at logout unless lingering is enabled for the user.
+
+### NixOS
+
+`nix/package.nix` builds the UI and bundles the deploy files. A host module (kept with
+the host configuration) runs the stack as a rootless Podman service behind the host's
+nginx. After changing `pnpm-lock.yaml`, update the dependency hash in that file.
 
 ## Challenges
 
