@@ -3,7 +3,7 @@
 Terminal-themed web UI for [CTFd](https://github.com/CTFd/CTFd) 3.8.9, plus per-connection
 challenge containers (nsjail, with x86-64 binaries under QEMU on aarch64 hosts).
 
-Made by EditaCTF :)
+Made and maintained by Team Edita @ The SNUC Coding Club
 
 ## Layout
 

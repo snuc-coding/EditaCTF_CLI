@@ -108,6 +108,7 @@ export default function Banner({ user, team, challenges, theme, busy, onRun }: P
           </button>
         ))}
       </div>
+      <div className="mt-3 text-xs text-term-muted">Made and maintained by Team Edita @ The SNUC Coding Club</div>
     </div>
   )
 }

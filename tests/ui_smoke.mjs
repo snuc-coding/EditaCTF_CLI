@@ -40,6 +40,7 @@ try {
   expect("link to the classic CTFd view", await evaluate(`!!document.querySelector('a[href="/ctfd"]')`))
   const banner = await evaluate(`document.querySelector('[data-testid="banner"]').innerText`)
   expect("welcome banner", banner.includes("guest@EditaCTF") && banner.includes("classic CTFd view") && banner.includes("editactf.tech"))
+  expect("maintainer line", banner.includes("Made and maintained by Team Edita @ The SNUC Coding Club"))
   expect("banner starts at the top", await evaluate(`document.querySelector("section").scrollTop === 0`))
   await evaluate(`[...document.querySelectorAll("button")].find((b) => b.innerText === "rules").click()`)
   await sleep(600)
