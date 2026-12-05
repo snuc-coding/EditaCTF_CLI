@@ -2,6 +2,8 @@
 # Whole stack through infra/compose.yml with throwaway secrets and volumes, then removed.
 # Needs podman, podman-compose, node, python3, curl, websocat, nm and chromium, and a
 # built UI in out/. Run from the repo root.
+# `$?` right after a test is how check() is fed here.
+# shellcheck disable=SC2319
 set -u
 POL=${POL:+--signature-policy $POL}
 PORT=18081
@@ -28,7 +30,7 @@ trap cleanup EXIT
 for i in docker.io/ctfd/ctfd:3.8.9 docker.io/library/mariadb:10.11 docker.io/library/redis:7-alpine docker.io/library/nginx:stable-alpine; do
   podman image exists $i || podman pull $POL $i > "$work/pull.log" 2>&1 || { cat "$work/pull.log"; exit 1; }
 done
-BUILDAH_FORMAT=docker podman build $POL --build-arg WEBSOCAT_ARCH=$(uname -m) -t ctf-nsjail-base infra/nsjail-base > "$work/base.log" 2>&1 || { tail "$work/base.log"; exit 1; }
+BUILDAH_FORMAT=docker podman build $POL --build-arg WEBSOCAT_ARCH="$(uname -m)" -t ctf-nsjail-base infra/nsjail-base > "$work/base.log" 2>&1 || { tail "$work/base.log"; exit 1; }
 BUILDAH_FORMAT=docker podman build $POL -t chal-ret2win challenges/ret2win > "$work/chal.log" 2>&1 || { tail "$work/chal.log"; exit 1; }
 compose up -d --no-build > "$work/up.log" 2>&1 || { cat "$work/up.log"; exit 1; }
 for i in $(seq 120); do curl -fs -o /dev/null $SITE/setup && break; sleep 2; done
@@ -48,8 +50,8 @@ curl -s $SITE/login | grep -q csrfNonce; check "/login is CTFd's" $?
 curl -s $SITE/ctfd | grep -q csrfNonce; check "/ctfd is CTFd's home page" $?
 curl -s $SITE/oct-22/chall -o /dev/null -w '%{http_code}' | grep -qv '^200$'; check "other files in out/ are not served" $?
 [ "$(code -H 'Host: unknown.invalid' http://127.0.0.1:$PORT/)" = 000 ]; check "unknown hostnames are dropped" $?
-podman exec ${PROJECT}_chal-ret2win_1 /jail/bin/busybox nc -w 3 ctfd 8000 </dev/null >/dev/null 2>&1; [ $? -ne 0 ]; check "challenge containers cannot reach CTFd" $?
-podman exec ${PROJECT}_chal-ret2win_1 /jail/bin/busybox nc -w 3 db 3306 </dev/null >/dev/null 2>&1; [ $? -ne 0 ]; check "challenge containers cannot reach the database" $?
+! podman exec ${PROJECT}_chal-ret2win_1 /jail/bin/busybox nc -w 3 ctfd 8000 </dev/null >/dev/null 2>&1; check "challenge containers cannot reach CTFd" $?
+! podman exec ${PROJECT}_chal-ret2win_1 /jail/bin/busybox nc -w 3 db 3306 </dev/null >/dev/null 2>&1; check "challenge containers cannot reach the database" $?
 
 echo "--- terminal UI in Chromium"
 sleep 6

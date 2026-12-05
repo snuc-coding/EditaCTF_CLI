@@ -16,7 +16,7 @@ DB_PASSWORD=$(rand)
 SECRET_KEY=$(rand)
 HTTP_BIND=127.0.0.1:$PORT
 E
-containers=$(for f in challenges/*/challenge.json; do grep -q '"container": true' $f && basename $(dirname $f); done)
+containers=$(for f in challenges/*/challenge.json; do grep -q '"container": true' $f && basename "$(dirname "$f")"; done)
 {
   echo "services:"
   for s in $containers; do
@@ -27,12 +27,12 @@ compose() { podman-compose -p $PROJECT --env-file "$work/env" -f infra/compose.y
 cleanup() { compose down -v > "$work/down.log" 2>&1; rm -rf "$work" infra/.challenges.test.yml; }
 trap cleanup EXIT
 
-BUILDAH_FORMAT=docker podman build $POL --build-arg WEBSOCAT_ARCH=$(uname -m) -t ctf-nsjail-base infra/nsjail-base > "$work/base.log" 2>&1 || { tail -20 "$work/base.log"; exit 1; }
+BUILDAH_FORMAT=docker podman build $POL --build-arg WEBSOCAT_ARCH="$(uname -m)" -t ctf-nsjail-base infra/nsjail-base > "$work/base.log" 2>&1 || { tail -20 "$work/base.log"; exit 1; }
 for s in $containers; do
   BUILDAH_FORMAT=docker podman build $POL -t localhost/chal-$s challenges/$s > "$work/$s.log" 2>&1 || { tail -20 "$work/$s.log"; exit 1; }
 done
 compose up -d --no-build > "$work/up.log" 2>&1 || { cat "$work/up.log"; exit 1; }
-for i in $(seq 150); do curl -fs -o /dev/null $SITE/setup && break; sleep 2; done
+for _ in $(seq 150); do curl -fs -o /dev/null $SITE/setup && break; sleep 2; done
 
 python3 tests/ctfd_admin.py $SITE "$work/token" || exit 1
 python3 tools/seed.py --url $SITE --token-file "$work/token" || exit 1

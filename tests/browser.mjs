@@ -8,7 +8,10 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 export async function openTerminal(url) {
   const profile = mkdtempSync(join(tmpdir(), "ui-test-"))
-  const chrome = spawn("chromium", ["--headless", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1200,800", "about:blank"])
+  const chrome = spawn("chromium", [
+    // CI runners do not allow Chromium's sandbox; the pages loaded are our own
+    ...(process.env.CI ? ["--no-sandbox"] : []),
+    "--headless", "--disable-gpu", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1200,800", "about:blank"])
   let port
   for (let i = 0; i < 200 && !port; i++) {
     await sleep(100)

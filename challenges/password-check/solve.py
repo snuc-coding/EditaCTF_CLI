@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """usage: solve.py checker     (reads the XORed password out of the binary; works on any host)"""
-import re, sys
+import sys
 data = open(sys.argv[1], "rb").read()
 key = 0x21
 flag_start = bytes(c ^ key for c in b"editaCTF{")

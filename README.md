@@ -124,7 +124,11 @@ The container ones also have to be running on the host.
 
 ## Tests
 
+CI (`.github/workflows/ci.yml`) lints, type checks, tests, builds and packages every push;
+the full-stack tests run there only when started by hand.
+
 ```sh
+pnpm lint                    # biome, ruff, shellcheck, alejandra
 pnpm test                    # command line parsing
 pnpm test:ui                 # browser smoke test of the built site; needs chromium
 bash tests/ctfd_phase0.sh    # throwaway CTFd with Podman; also runs the client checks

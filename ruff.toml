@@ -1,0 +1,3 @@
+# Real mistakes only; the compact style of the test scripts is deliberate.
+[lint]
+select = ["F", "E9"]

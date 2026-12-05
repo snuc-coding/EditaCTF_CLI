@@ -22,7 +22,7 @@ export function useNews(ctfd: Ctfd, userId: number | null, seen: number, setSeen
   const announced = useRef(seen) // newest id that has had its toast
 
   const channel = useRef<BroadcastChannel | null>(null) // to this account's other tabs
-  const post = (message: Message) => channel.current?.postMessage(message)
+  const post = useCallback((message: Message) => channel.current?.postMessage(message), [])
 
   const refresh = useCallback(async () => {
     try {
@@ -68,7 +68,7 @@ export function useNews(ctfd: Ctfd, userId: number | null, seen: number, setSeen
         if (list) post({ items: list })
       },
     })
-  }, [live, userId, refresh])
+  }, [live, userId, refresh, post])
 
   useEffect(() => {
     const poll = () => {
@@ -98,7 +98,7 @@ export function useNews(ctfd: Ctfd, userId: number | null, seen: number, setSeen
       setSeen(items[0].id)
       post({ seen: items[0].id })
     }
-  }, [open, items, seen, setSeen])
+  }, [open, items, seen, setSeen, post])
 
   useEffect(() => {
     if (!toast) return

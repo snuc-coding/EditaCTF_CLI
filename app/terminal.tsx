@@ -52,9 +52,22 @@ function findNode(root: FsNode, path: string): FsNode | null {
   return cur
 }
 function listChildren(node: FsNode | null): string[] {
-  if (!node || node.type !== "dir" || !node.children) return []
+  if (node?.type !== "dir" || !node.children) return []
   return node.children.map((c) => (c.type === "dir" ? c.name + "/" : c.name))
 }
+const getCommonPrefix = (arr: string[]) => {
+  if (arr.length === 0) return ""
+  let prefix = arr[0]
+  for (let i = 1; i < arr.length; i++) {
+    const s = arr[i]
+    let j = 0
+    while (j < prefix.length && j < s.length && prefix[j] === s[j]) j++
+    prefix = prefix.slice(0, j)
+    if (!prefix) break
+  }
+  return prefix
+}
+
 function useLocalStorage<T>(key: string, initial: T) {
   const [state, setState] = useState<T>(() => {
     if (typeof window === "undefined") return initial
@@ -92,8 +105,6 @@ export default function Terminal() {
   const [newsSeen, setNewsSeen] = useLocalStorage<number>("edita-ctf:news-seen", 0)
   const [cwd, setCwd] = useLocalStorage<string[]>("edita-ctf:cwd", [])
   const [fsRoot, setFsRoot] = useState<FsNode | null>(null)
-  // Cache for file contents: { [path]: content }
-  const [fileCache, setFileCache] = useState<Record<string, string>>({})
   const [challenges, setChallenges] = useState<ChallengeMeta[]>([])
   const [detailCache, setDetailCache] = useState<Record<string, ChallengeDetail>>({})
   const termEndRef = useRef<HTMLDivElement>(null)
@@ -110,7 +121,6 @@ export default function Terminal() {
 
   const reloadData = useCallback(async () => {
     setDetailCache({})
-    setFileCache({})
     try {
       const list = await ctfd.listChallenges()
       setChallenges(list)
@@ -167,6 +177,7 @@ export default function Terminal() {
     return `${user}@${DEFAULT_HOST}:${path}$`
   }, [cwd, displayIdentity])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new suggestions should scroll into view too
   useEffect(() => {
     // A fresh screen stays at the top, even where the banner is taller than the window
     if (history.every((line) => line.type === "banner" || line.type === "system")) return
@@ -246,7 +257,7 @@ export default function Terminal() {
       setCwd(splitPath(nextPath))
       return ""
     },
-    [fsRoot, resolvePath],
+    [fsRoot, resolvePath, setCwd],
   )
 
   const doClear = useCallback(() => {
@@ -708,18 +719,6 @@ export default function Terminal() {
   }, [account, teamName, scoreDisplay, solvedCountDisplay])
 
   // Autocomplete helpers
-  const getCommonPrefix = (arr: string[]) => {
-    if (arr.length === 0) return ""
-    let prefix = arr[0]
-    for (let i = 1; i < arr.length; i++) {
-      const s = arr[i]
-      let j = 0
-      while (j < prefix.length && j < s.length && prefix[j] === s[j]) j++
-      prefix = prefix.slice(0, j)
-      if (!prefix) break
-    }
-    return prefix
-  }
   const getPathCandidates = useCallback(
     (prefix: string) => {
       if (!fsRoot) return []
@@ -817,9 +816,6 @@ export default function Terminal() {
       const line = raw.trim()
       if (!line) return
       setPending(true)
-      const parts = line.split(" ").filter(Boolean)
-      const cmd = parts[0]
-      const args = parts.slice(1)
 
       setHistory((h) => [...h, { type: "input", text: `${prompt} ${maskSecret(line)}` }])
       setCmdHistory((h) => {
@@ -893,6 +889,7 @@ export default function Terminal() {
       refreshAll,
       news.refresh,
       displayIdentity,
+      setCmdHistory,
     ],
   )
 

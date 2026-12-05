@@ -1,5 +1,5 @@
 {
-  description = "EditaCTF development shell";
+  description = "EditaCTF terminal UI and development shell";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -8,6 +8,8 @@
       nixpkgs.lib.genAttrs ["x86_64-linux" "aarch64-linux"]
       (system: f nixpkgs.legacyPackages.${system});
   in {
+    packages = eachSystem (pkgs: {default = pkgs.callPackage ./nix/package.nix {};});
+
     devShells = eachSystem (pkgs: {
       default = pkgs.mkShell {
         # Podman itself comes from the host: rootless containers need its setup.
@@ -20,6 +22,10 @@
           websocat
           curl
           binutils # nm, for the exploit scripts
+          biome # linters, see tools/lint.sh
+          ruff
+          shellcheck
+          alejandra
         ];
       };
     });
