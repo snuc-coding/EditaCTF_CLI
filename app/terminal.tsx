@@ -10,6 +10,7 @@ import { isSecretCommand, maskSecret, quoteArg, tokenize } from "@/lib/tokenize"
 import { table } from "table"
 import Banner from "@/app/banner"
 import { ClosedScreen, ExitDialog } from "@/app/exit"
+import { NewsOverlay, useNews } from "@/app/news"
 
 import type { FsNode, ChallengeMeta, TerminalLine } from "@/app/types"
 
@@ -88,6 +89,8 @@ export default function Terminal() {
   // Set while `exit` waits for confirmation
   const [exitPrompt, setExitPrompt] = useState<{ resolve: (leave: boolean) => void } | null>(null)
   const [closed, setClosed] = useState(false)
+  const [newsSeen, setNewsSeen] = useLocalStorage<number>("edita-ctf:news-seen", 0)
+  const news = useNews(ctfd, newsSeen, setNewsSeen)
   const [cwd, setCwd] = useLocalStorage<string[]>("edita-ctf:cwd", [])
   const [fsRoot, setFsRoot] = useState<FsNode | null>(null)
   // Cache for file contents: { [path]: content }
@@ -252,6 +255,12 @@ export default function Terminal() {
     return ""
   }, [])
 
+  const openNews = news.setOpen
+  const doNews = useCallback(() => {
+    openNews(true)
+    return ""
+  }, [openNews])
+
   const doDate = useCallback(() => new Date().toString(), [])
 
   const doPwd = useCallback(() => joinPath(cwd), [cwd])
@@ -290,16 +299,25 @@ export default function Terminal() {
   }, [])
 
   const doChallenges = useCallback(
-    (opts: { filter?: string; all?: boolean; json?: boolean }) => {
-      if (!challenges || challenges.length === 0) return "No challenges available."
+    async (opts: { filter?: string; all?: boolean; json?: boolean }) => {
+      // Fetched again each time, so that team mates' solves show up
+      let current = challenges
+      try {
+        current = await ctfd.listChallenges()
+        setChallenges(current)
+        setFsRoot(buildFs(current))
+      } catch {
+        // fall back to what was loaded before
+      }
+      if (current.length === 0) return "No challenges available."
 
       const filter = opts.all ? undefined : opts.filter || undefined
       const outputJson = Boolean(opts.json)
 
-      let list = challenges
+      let list = current
       if (filter) {
         const f = filter.toLowerCase()
-        list = challenges.filter(
+        list = current.filter(
           (c) =>
             c.category.toLowerCase().includes(f) || c.id.toLowerCase().includes(f) || c.name.toLowerCase().includes(f),
         )
@@ -314,23 +332,25 @@ export default function Terminal() {
         return JSON.stringify({ challenges: list, total: list.length })
       }
 
-      const headers = ["ID", "Name", "Category", "Points", "Difficulty"]
+      const headers = ["ID", "Name", "Category", "Points", "Difficulty", "Solved"]
       const rows = list.map((c) => [
         c.id,
         c.name,
         c.category,
         String(c.points),
-        c.difficulty
+        c.difficulty,
+        c.solved ? "yes" : "",
       ])
 
       const output = createTable(headers, rows)
       const summary = filter
         ? `\nShowing ${list.length} challenge(s) matching '${filter}'`
         : `\nTotal: ${list.length} challenge(s)`
+      const solved = account?.team ? `, ${list.filter((c) => c.solved).length} solved by your team` : ""
 
-      return output + summary
+      return output + summary + solved
     },
-    [challenges],
+    [challenges, account],
   )
 
   const fetchDetail = useCallback(
@@ -347,6 +367,7 @@ export default function Terminal() {
     return [
       `ID: ${c.id}`,
       `Name: ${d.name}`,
+      ...(c.solved ? ["Status: ✓ solved by your team"] : []),
       `Category: ${d.category}    Points: ${d.points}    Difficulty: ${c.difficulty}`,
       "",
       "Description:",
@@ -812,7 +833,7 @@ export default function Terminal() {
           doLeaderboard,
           doTeams,
           doReload: async () => {
-            await refreshAll()
+            await Promise.all([refreshAll(), news.refresh()])
             return "Reloaded CTF data."
           },
           doTeam,
@@ -821,6 +842,7 @@ export default function Terminal() {
           doTheme,
           doFetch,
           doExit,
+          doNews,
         }
         out = await runCli(line, cliContext)
       } catch {
@@ -852,8 +874,10 @@ export default function Terminal() {
       doTheme,
       doFetch,
       doExit,
+      doNews,
       doExport,
       refreshAll,
+      news.refresh,
       displayIdentity,
     ],
   )
@@ -921,87 +945,90 @@ export default function Terminal() {
               classic CTFd view
             </a>
           </header>
-          <section
-            className="min-h-0 flex-1 overflow-auto px-3 py-3 font-mono text-sm leading-6 select-text"
-            aria-live="polite"
-            style={{ userSelect: "text", WebkitUserSelect: "text" }}
-          >
-            {history.map((line, i) => {
-              if (line.type === "banner") {
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <NewsOverlay news={news} />
+            <section
+              className="min-h-0 flex-1 overflow-auto px-3 py-3 font-mono text-sm leading-6 select-text"
+              aria-live="polite"
+              style={{ userSelect: "text", WebkitUserSelect: "text" }}
+            >
+              {history.map((line, i) => {
+                if (line.type === "banner") {
+                  return (
+                    <Banner
+                      key={i}
+                      user={displayIdentity}
+                      team={account ? teamName : "log in to see"}
+                      challenges={challengeSummary}
+                      theme={theme}
+                      busy={pending}
+                      onRun={handleCommand}
+                    />
+                  )
+                }
+                const isTable = /[┌┐└┘├┤┬┴┼─│]/.test(line.text)
                 return (
-                  <Banner
-                    key={i}
-                    user={displayIdentity}
-                    team={account ? teamName : "log in to see"}
-                    challenges={challengeSummary}
-                    theme={theme}
-                    busy={pending}
-                    onRun={handleCommand}
-                  />
+                  <div key={i} className={line.type === "input" ? "text-term-accent" : "text-term-fg"}>
+                    {isTable ? (
+                      <pre className="font-mono whitespace-pre">{line.text}</pre>
+                    ) : (
+                      line.text.split("\n").map((t, idx) => (
+                        <div key={idx} className="whitespace-pre-wrap break-words">
+                          {t ? renderLine(t) : "\u00A0"}
+                        </div>
+                      ))
+                    )}
+                  </div>
                 )
-              }
-              const isTable = /[┌┐└┘├┤┬┴┼─│]/.test(line.text)
-              return (
-                <div key={i} className={line.type === "input" ? "text-term-accent" : "text-term-fg"}>
-                  {isTable ? (
-                    <pre className="font-mono whitespace-pre">{line.text}</pre>
-                  ) : (
-                    line.text.split("\n").map((t, idx) => (
-                      <div key={idx} className="whitespace-pre-wrap break-words">
-                        {t ? renderLine(t) : "\u00A0"}
-                      </div>
-                    ))
-                  )}
+              })}
+              {secretPrompt ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-term-accent">{secretPrompt.label}</span>
+                  <input
+                    key="secret"
+                    ref={inputRef}
+                    type="password"
+                    aria-label={secretPrompt.label}
+                    autoComplete="off"
+                    className="flex-1 bg-transparent outline-none border-none text-term-bright placeholder:text-term-faint caret-term-accent"
+                    value={secret}
+                    onChange={(e) => setSecret(e.target.value)}
+                    onKeyDown={handleSecretKeyDown}
+                    placeholder="Enter to submit, Esc to cancel"
+                    autoFocus
+                  />
                 </div>
-              )
-            })}
-            {secretPrompt ? (
-              <div className="flex items-center gap-2">
-                <span className="text-term-accent">{secretPrompt.label}</span>
-                <input
-                  key="secret"
-                  ref={inputRef}
-                  type="password"
-                  aria-label={secretPrompt.label}
-                  autoComplete="off"
-                  className="flex-1 bg-transparent outline-none border-none text-term-bright placeholder:text-term-faint caret-term-accent"
-                  value={secret}
-                  onChange={(e) => setSecret(e.target.value)}
-                  onKeyDown={handleSecretKeyDown}
-                  placeholder="Enter to submit, Esc to cancel"
-                  autoFocus
-                />
-              </div>
-            ) : !pending ? (
-              <div className="flex items-center gap-2">
-                <span className="text-term-accent">{prompt}</span>
-                <input
-                  key="command"
-                  ref={inputRef}
-                  aria-label="Terminal input"
-                  className="flex-1 bg-transparent outline-none border-none text-term-bright placeholder:text-term-faint caret-term-accent"
-                  value={input}
-                  onChange={(e) => {
-                    setSuggestions([])
-                    setInput(e.target.value)
-                  }}
-                  onKeyDown={handleKeyDown}
-                  placeholder="type a command"
-                  autoFocus
-                />
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <span className="text-term-muted animate-pulse">...</span>
-              </div>
-            )}
-            {!pending && suggestions.length > 0 && (
-              <div data-testid="suggestions" className="whitespace-pre-wrap break-words text-term-muted">
-                {suggestions.join("  ")}
-              </div>
-            )}
-            <div ref={termEndRef} />
-          </section>
+              ) : !pending ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-term-accent">{prompt}</span>
+                  <input
+                    key="command"
+                    ref={inputRef}
+                    aria-label="Terminal input"
+                    className="flex-1 bg-transparent outline-none border-none text-term-bright placeholder:text-term-faint caret-term-accent"
+                    value={input}
+                    onChange={(e) => {
+                      setSuggestions([])
+                      setInput(e.target.value)
+                    }}
+                    onKeyDown={handleKeyDown}
+                    placeholder="type a command"
+                    autoFocus
+                  />
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <span className="text-term-muted animate-pulse">...</span>
+                </div>
+              )}
+              {!pending && suggestions.length > 0 && (
+                <div data-testid="suggestions" className="whitespace-pre-wrap break-words text-term-muted">
+                  {suggestions.join("  ")}
+                </div>
+              )}
+              <div ref={termEndRef} />
+            </section>
+          </div>
           <footer className="flex flex-wrap items-stretch border-t border-term-border text-xs text-term-muted">
             <span className="bg-term-accent px-3 py-1.5 font-bold text-term-bg">{DEFAULT_HOST}</span>
             <span className="px-3 py-1.5">
@@ -1018,7 +1045,15 @@ export default function Terminal() {
                   : "Join a team to compete: team create <name>"
                 : "New here? auth register <name> <email>"}
             </span>
-            <time className="ml-auto border-l border-term-border px-3 py-1.5 tabular-nums">
+            <button
+              type="button"
+              aria-expanded={news.open}
+              onClick={() => news.setOpen(!news.open)}
+              className="ml-auto cursor-pointer border-l border-term-border px-3 py-1.5 hover:text-term-accent"
+            >
+              news{news.unread > 0 && <span className="ml-1 rounded bg-term-warn px-1 font-bold text-term-bg">{news.unread}</span>}
+            </button>
+            <time className="border-l border-term-border px-3 py-1.5 tabular-nums">
               {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
             </time>
           </footer>

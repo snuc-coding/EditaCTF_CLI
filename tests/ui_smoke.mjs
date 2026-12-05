@@ -10,6 +10,7 @@ const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
 const challenge = { id: 1, name: "ret2win", category: "pwn", value: 100, tags: [{ value: "slug:ret2win" }] }
 const api = {
   "/api/v1/challenges": [challenge],
+  "/api/v1/notifications": [],
   "/api/v1/challenges/1": { ...challenge, tags: [], description: "beginner", connection_info: "websocat wss://x", files: ["/files/a/chall"], hints: [] },
   "/api/v1/scoreboard": [{ pos: 1, name: '<span><img src=x onerror="window.pwned=1">', score: 100 }],
 }
@@ -153,7 +154,7 @@ try {
   expect("help for a non-command", (await run("help constructor")).includes("No detailed help"))
   expect("--filter=text filters", (await run("challenges --filter=nomatch")).includes("No challenges found"))
   expect("every command has help", await (async () => {
-    for (const name of ["date", "help", "ls", "cd", "cat", "export", "challenge", "challenges", "clear", "pwd", "whoami", "open", "rules", "leaderboard", "teams", "reload", "team", "profile", "auth", "theme", "fetch", "exit"])
+    for (const name of ["date", "help", "ls", "cd", "cat", "export", "challenge", "challenges", "clear", "pwd", "whoami", "open", "rules", "leaderboard", "teams", "reload", "team", "profile", "auth", "theme", "fetch", "exit", "news"])
       if (!(await run(`help ${name}`)).includes("Usage:")) return false
     return true
   })())
@@ -209,6 +210,35 @@ try {
   await press("Reopen terminal")
   await sleep(300)
   expect("terminal reopens", !(await closed()) && (await evaluate(`!!document.querySelector("input")`)))
+  const text = (selector) => evaluate(`document.querySelector('${selector}')?.innerText ?? ""`)
+  expect("unsolved challenge unmarked", !(await run("challenges")).includes("yes"))
+  challenge.solved_by_me = true
+  expect("solved challenge marked", /ret2win.*yes/.test(await run("challenges")))
+  expect("solved shown on the challenge", (await run("challenge ret2win")).includes("solved by your team"))
+  const panel = "aside[aria-label=Announcements]"
+  const toast = '[data-testid="toast"]'
+  expect("panel hidden by default", (await text(panel)) === "" && (await text(toast)) === "")
+  api["/api/v1/notifications"] = [{ id: 7, title: "Hint released", content: '<img src=x onerror="window.pwned=2">', date: "2026-12-06T10:00:00Z" }]
+  await clear()
+  await run("reload")
+  expect("new announcement raises a toast", (await text(toast)).includes("Hint released"))
+  expect("unread count", /^news\s*1$/.test(await text("footer button")))
+  expect("panel stays hidden until asked", (await text(panel)) === "")
+  await evaluate(`document.querySelector('${toast} button').click()`)
+  await sleep(200)
+  expect("toast opens the panel", (await text(panel)).includes("Hint released") && (await text(toast)) === "")
+  expect("announcement stays text", (await text(panel)).includes("onerror") && !(await evaluate("window.pwned || document.querySelector('img')")))
+  expect("reading clears the count", (await text("footer button")) === "news")
+  await key("Escape", 27)
+  await sleep(200)
+  expect("escape closes the panel", (await text(panel)) === "")
+  await clear()
+  await run("news")
+  expect("news opens the panel", (await text(panel)).includes("Hint released"))
+  await evaluate(`document.querySelector('[aria-label="Close announcements"]').click()`)
+  await evaluate("location.reload()")
+  await sleep(1500)
+  expect("read announcements do not pop up again", (await text(toast)) === "")
   expect(`no uncaught exceptions ${exceptions.join(" | ").slice(0, 300)}`, exceptions.length === 0)
 } finally {
   await page.close()

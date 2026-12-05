@@ -12,7 +12,8 @@ export type CliContext = {
   doExit?: () => Promise<string>;
   doLs: (target?: string) => string;
   doChallenge?: (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean }) => Promise<string>;
-  doChallenges?: (opts: { filter?: string; all?: boolean; json?: boolean }) => string;
+  doChallenges?: (opts: { filter?: string; all?: boolean; json?: boolean }) => Promise<string>;
+  doNews?: () => string;
   doClear?: () => string;
   doCd?: (target?: string) => string;
   doCat?: (target?: string, opts?: { refresh?: boolean }) => Promise<string>;
@@ -83,9 +84,9 @@ const makeChallengesCommand: CommandFactory = function(ctx) {
       all: flag({ long: 'all', description: 'List all challenges' }),
       json: flag({ long: 'json', description: 'Output as minified JSON' }),
     },
-    handler: function(args) {
+    handler: async function(args) {
       if (!ctx.doChallenges) return 'No challenges available.';
-      return ctx.doChallenges({
+      return await ctx.doChallenges({
         filter: args.filter,
         all: args.all,
         json: args.json,
@@ -419,6 +420,18 @@ const makeExitCommand: CommandFactory = function(ctx) {
   });
 };
 
+const makeNewsCommand: CommandFactory = function(ctx) {
+  return command({
+    name: 'news',
+    description: 'Show announcements from the organisers',
+    args: {},
+    handler: function() {
+      if (!ctx.doNews) return 'news: not implemented';
+      return ctx.doNews();
+    },
+  });
+};
+
 // Command Map
 const commandMap: Record<string, CommandFactory> = {
   date: makeDateCommand,
@@ -443,6 +456,7 @@ const commandMap: Record<string, CommandFactory> = {
   theme: makeThemeCommand,
   fetch: makeFetchCommand,
   exit: makeExitCommand,
+  news: makeNewsCommand,
 };
 
 // Export list of available commands
@@ -486,6 +500,7 @@ const USAGE: Record<string, [string, string][]> = {
   ],
   clear: [['clear', 'Clear the terminal']],
   fetch: [['fetch', 'Show the welcome banner again']],
+  news: [['news', 'Open the announcements panel; Esc closes it']],
   exit: [['exit', 'Close the terminal, after asking']],
   theme: [
     ['theme [list]', 'List colour themes'],

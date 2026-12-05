@@ -20,6 +20,8 @@ export type Account = {
   userSolvedIds: number[]
 }
 
+export type Announcement = { id: number; title: string; content: string; date: string }
+
 export type Attempt = { status: string; message: string }
 
 export class CtfdError extends Error {
@@ -127,6 +129,16 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
         content: typeof h.content === "string" ? h.content : null,
       })),
     }
+  }
+
+  async function announcements(): Promise<Announcement[]> {
+    const { data } = await request("/notifications")
+    return (data as any[]).map((n) => ({
+      id: Number(n.id),
+      title: String(n.title ?? ""),
+      content: String(n.content ?? ""),
+      date: String(n.date ?? ""),
+    }))
   }
 
   // Hint content is only returned once unlocked, even for free hints.
@@ -252,6 +264,7 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
 
   return {
     listChallenges,
+    announcements,
     getChallenge,
     readHint,
     unlockHint,
