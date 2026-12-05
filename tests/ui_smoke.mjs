@@ -145,18 +145,27 @@ try {
       if (!(await run(`help ${name}`)).includes("Usage:")) return false
     return true
   })())
-  const background = () => evaluate(`getComputedStyle(document.body).backgroundColor`)
+  // The terminal window's own colour, and the page behind it (as sRGB bytes)
+  const background = () => evaluate(`getComputedStyle(document.querySelector('[role="region"]')).backgroundColor`)
+  const page_ = () => evaluate(`(() => { const c = document.createElement("canvas").getContext("2d"); c.fillStyle = getComputedStyle(document.querySelector("main")).backgroundColor; c.fillRect(0, 0, 1, 1); return "rgb(" + [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).join(", ") + ")" })()`)
+  const apart = async () => {
+    const [a, b] = [await background(), await page_()].map((c) => c.match(/\d+/g).map(Number))
+    return Math.max(...a.map((v, i) => Math.abs(v - b[i]))) >= 10
+  }
   await clear()
   expect("default theme", (await background()) === "rgb(0, 0, 0)")
+  expect("terminal stands out from the page", await apart())
   expect("theme list", /\* editactf[\s\S]*nord[\s\S]*solarized-light/.test(await run("theme")))
   await tab("theme nor")
   expect("theme names complete", (await line()) === "theme nord ")
   await clear()
   expect("theme switch", (await run("theme nord")).includes("Theme set to Nord"))
-  expect("theme colours the page", (await background()) === "rgb(46, 52, 64)")
+  expect("theme colours the terminal", (await background()) === "rgb(46, 52, 64)")
+  expect("terminal stands out in a dark theme", await apart())
   await run("theme solarized-light")
   expect("light theme", (await background()) === "rgb(253, 246, 227)" && (await evaluate(`document.documentElement.style.colorScheme`)) === "light")
   if (shot) await page.screenshot(shot.replace(/\.png$/, "-light.png"))
+  expect("terminal stands out in a light theme", await apart())
   await evaluate("location.reload()")
   await sleep(1500)
   expect("theme survives a reload", (await background()) === "rgb(253, 246, 227)")

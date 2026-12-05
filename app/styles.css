@@ -9,6 +9,8 @@
 /* Where each base16 palette entry goes. Use these as text-term-*, bg-term-*, ... */
 @theme inline {
   --color-term-bg: var(--base00);
+  /* Behind the terminal window: a tint of the text colour, so it differs in every scheme */
+  --color-term-page: color-mix(in srgb, var(--base05) 10%, var(--base00));
   --color-term-border: var(--base02);
   --color-term-fg: var(--base05);
   --color-term-bright: var(--base06);
@@ -24,6 +26,6 @@
 /* Minimal base styles for the terminal UI */
 @layer base {
   html, body {
-    @apply bg-term-bg text-term-fg;
+    @apply bg-term-page text-term-fg;
   }
 }

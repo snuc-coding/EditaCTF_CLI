@@ -860,10 +860,10 @@ export default function Terminal() {
   }
 
   return (
-    <main className="min-h-[100dvh] bg-term-bg text-term-fg">
+    <main className="min-h-[100dvh] bg-term-page text-term-fg">
       <div className="mx-auto max-w-5xl px-4 py-6 md:py-8">
         <div
-          className="rounded-lg border border-term-border bg-term-bg shadow-inner"
+          className="rounded-lg border border-term-border bg-term-bg shadow-xl shadow-black/30"
           role="region"
           aria-label="EditaCTF terminal"
         >
