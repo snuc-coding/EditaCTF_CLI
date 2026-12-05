@@ -45,6 +45,7 @@ curl -s $SITE/ | grep -q 'id="root"'; check "/ serves the terminal UI" $?
 asset=$(curl -s $SITE/ | grep -oE '/assets/[^"]+\.js'); [ "$(code "$SITE$asset")" = 200 ]; check "assets" $?
 [ "$(code $SITE/rules.txt)" = 200 ]; check "rules.txt" $?
 curl -s $SITE/login | grep -q csrfNonce; check "/login is CTFd's" $?
+curl -s $SITE/ctfd | grep -q csrfNonce; check "/ctfd is CTFd's home page" $?
 curl -s $SITE/oct-22/chall -o /dev/null -w '%{http_code}' | grep -qv '^200$'; check "other files in out/ are not served" $?
 [ "$(code -H 'Host: unknown.invalid' http://127.0.0.1:$PORT/)" = 000 ]; check "unknown hostnames are dropped" $?
 podman exec ${PROJECT}_chal-ret2win_1 /jail/bin/busybox nc -w 3 ctfd 8000 </dev/null >/dev/null 2>&1; [ $? -ne 0 ]; check "challenge containers cannot reach CTFd" $?

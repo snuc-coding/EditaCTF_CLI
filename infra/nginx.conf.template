@@ -52,7 +52,9 @@ server {
     location /pwn/ { return 404; }
 
     location / {
+        # "/" is the terminal, so CTFd's own home page lives at /ctfd
         set $ctfd ctfd:8000;
+        rewrite ^/ctfd/?$ / break;
         proxy_pass http://$ctfd;
         proxy_http_version 1.1;
         # CTFd trusts these, so every one is overwritten or cleared here.

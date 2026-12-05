@@ -812,7 +812,13 @@ export default function Terminal() {
           aria-label="EditaCTF terminal"
         >
           <header className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between border-b border-emerald-800 px-3 py-2">
-            <div className="text-emerald-400 text-sm">{DEFAULT_HOST} Terminal</div>
+            <div className="text-emerald-400 text-sm">
+              {DEFAULT_HOST} Terminal
+              {" · "}
+              <a href="/ctfd" className="underline text-emerald-500 hover:text-emerald-300">
+                classic CTFd view
+              </a>
+            </div>
             <div className="text-emerald-500 text-xs">
               {account ? `Signed in: ${displayIdentity} · Team: ${teamName}` : "Guest mode"}
               {" · "}

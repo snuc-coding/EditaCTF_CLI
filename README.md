@@ -62,7 +62,10 @@ nginx. After changing `pnpm-lock.yaml`, update the dependency hash in that file.
 
 ## Challenges
 
-Manage them in CTFd. The UI reads these tags:
+The stock CTFd pages stay available (`/challenges`, `/admin`, ...), with its home page at
+`/ctfd`.
+
+Manage challenges in CTFd. The UI reads these tags:
 
 | Tag | Meaning |
 |---|---|

@@ -37,6 +37,7 @@ try {
   if (shot) await page.screenshot(shot)
   const expect = (label, ok) => { console.log(`${ok ? "PASS" : "FAIL"} ui: ${label}`); failed ||= !ok }
 
+  expect("link to the classic CTFd view", await evaluate(`!!document.querySelector('a[href="/ctfd"]')`))
   expect("renders the prompt", (await evaluate("document.body.innerText")).includes("guest@EditaCTF:/$"))
   expect("help", (await run("help")).includes("Available commands:"))
   expect("help <command>", (await run("help challenge")).toLowerCase().includes("submit"))
