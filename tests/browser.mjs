@@ -14,8 +14,31 @@ export async function openTerminal(url) {
     await sleep(100)
     try { port = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0] } catch {}
   }
-  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-  const ws = new WebSocket(pages.find((p) => p.type === "page").webSocketDebuggerUrl)
+  const api = `http://127.0.0.1:${port}/json`
+  const pages = await (await fetch(`${api}/list`)).json()
+  const first = await attach(pages.find((p) => p.type === "page").webSocketDebuggerUrl, url)
+  const tabs = [first]
+
+  return {
+    ...first,
+    // Another tab of the same browser. initScript runs before the page's own scripts.
+    async newTab(initScript) {
+      const target = await (await fetch(`${api}/new?about:blank`, { method: "PUT" })).json()
+      const tab = await attach(target.webSocketDebuggerUrl, url, initScript)
+      tabs.push(tab)
+      return { ...tab, close: async () => { tab.disconnect(); await fetch(`${api}/close/${target.id}`) } }
+    },
+    async close() {
+      for (const tab of tabs) tab.disconnect()
+      chrome.kill()
+      await sleep(500)
+      rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
+    },
+  }
+}
+
+async function attach(socketUrl, url, initScript) {
+  const ws = new WebSocket(socketUrl)
   await new Promise((r) => (ws.onopen = r))
   let seq = 0
   const waiting = new Map()
@@ -37,6 +60,7 @@ export async function openTerminal(url) {
   }
   await send("Runtime.enable")
   await send("Page.enable")
+  if (initScript) await send("Page.addScriptToEvaluateOnNewDocument", { source: initScript })
   await send("Page.navigate", { url })
   await sleep(2500)
 
@@ -61,13 +85,9 @@ export async function openTerminal(url) {
       return all.slice(all.lastIndexOf("$ " + command.split(" ")[0]))
     },
     async screenshot(path) {
+      await send("Page.bringToFront")
       writeFileSync(path, Buffer.from((await send("Page.captureScreenshot")).data, "base64"))
     },
-    async close() {
-      ws.close()
-      chrome.kill()
-      await sleep(500)
-      rmSync(profile, { recursive: true, force: true, maxRetries: 3 })
-    },
+    disconnect: () => ws.close(),
   }
 }

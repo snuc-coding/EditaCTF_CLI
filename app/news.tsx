@@ -2,36 +2,86 @@
 // side panel with all of them. Content is only ever rendered as text.
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Announcement, Ctfd } from "@/lib/ctfd"
+import { canShareEvents, shareEvents } from "@/lib/events"
 
 const POLL_MS = 30_000
+// With a live stream, fetching only catches what it does not report, such as deletions
+const LIVE_POLL_MS = 5 * 60_000
 const TOAST_MS = 12_000
 
-export function useNews(ctfd: Ctfd, seen: number, setSeen: (id: number) => void) {
+type Message = { items: Announcement[] } | { pushed: Announcement } | { seen: number }
+
+const newestFirst = (items: Announcement[]) => [...items].sort((a, b) => b.id - a.id)
+const withItem = (items: Announcement[], item: Announcement) => newestFirst([item, ...items.filter((a) => a.id !== item.id)])
+
+// userId is null for guests, who cannot open the event stream and so only poll.
+export function useNews(ctfd: Ctfd, userId: number | null, seen: number, setSeen: (id: number) => void) {
   const [items, setItems] = useState<Announcement[]>([]) // newest first
   const [open, setOpen] = useState(false)
   const [toast, setToast] = useState<{ item: Announcement; more: number } | null>(null)
   const announced = useRef(seen) // newest id that has had its toast
 
+  const channel = useRef<BroadcastChannel | null>(null) // to this account's other tabs
+  const post = (message: Message) => channel.current?.postMessage(message)
+
   const refresh = useCallback(async () => {
     try {
-      setItems((await ctfd.announcements()).sort((a, b) => b.id - a.id))
+      const list = newestFirst(await ctfd.announcements())
+      setItems(list)
+      return list
     } catch {
-      // keep what we have; the next poll retries
+      return null // keep what we have; the next poll retries
     }
   }, [ctfd])
+
+  const live = userId !== null && canShareEvents()
+
+  useEffect(() => {
+    if (typeof BroadcastChannel !== "function") return
+    const tabs = new BroadcastChannel(`edita-ctf:news:${userId ?? "guest"}`)
+    tabs.onmessage = ({ data }: MessageEvent<Message>) => {
+      if ("items" in data) setItems(data.items)
+      else if ("pushed" in data) setItems((current) => withItem(current, data.pushed))
+      else {
+        // read in another tab
+        setSeen(data.seen)
+        announced.current = Math.max(announced.current, data.seen)
+        setToast((t) => (t && t.item.id <= data.seen ? null : t))
+      }
+    }
+    channel.current = tabs
+    return () => {
+      channel.current = null
+      tabs.close()
+    }
+  }, [userId, setSeen])
+
+  useEffect(() => {
+    if (!live) return
+    return shareEvents(userId, {
+      pushed: (item) => {
+        setItems((current) => withItem(current, item))
+        post({ pushed: item })
+      },
+      resync: async () => {
+        const list = await refresh()
+        if (list) post({ items: list })
+      },
+    })
+  }, [live, userId, refresh])
 
   useEffect(() => {
     const poll = () => {
       if (!document.hidden) refresh()
     }
     refresh()
-    const timer = setInterval(poll, POLL_MS)
+    const timer = setInterval(poll, live ? LIVE_POLL_MS : POLL_MS)
     document.addEventListener("visibilitychange", poll)
     return () => {
       clearInterval(timer)
       document.removeEventListener("visibilitychange", poll)
     }
-  }, [refresh])
+  }, [live, refresh])
 
   useEffect(() => {
     const fresh = items.filter((a) => a.id > announced.current)
@@ -44,7 +94,10 @@ export function useNews(ctfd: Ctfd, seen: number, setSeen: (id: number) => void)
   useEffect(() => {
     if (!open) return
     setToast(null)
-    if (items.length && items[0].id > seen) setSeen(items[0].id)
+    if (items.length && items[0].id > seen) {
+      setSeen(items[0].id)
+      post({ seen: items[0].id })
+    }
   }, [open, items, seen, setSeen])
 
   useEffect(() => {

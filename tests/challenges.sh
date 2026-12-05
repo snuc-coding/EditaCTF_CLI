@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fresh local stack with every dummy challenge: seed it with tools/seed.py, then solve
-# them all as a player. Needs podman, podman-compose, python3, curl, websocat.
+# them all as a player, then check announcements across browser tabs. Needs podman,
+# podman-compose, python3, curl, websocat, node and chromium.
 # Run from the repo root with a built UI in out/. Works on x86-64 and aarch64.
 set -u
 POL=${POL:+--signature-policy $POL}
@@ -38,6 +39,7 @@ python3 tools/seed.py --url $SITE --token-file "$work/token" || exit 1
 python3 tools/seed.py --url $SITE --token-file "$work/token" | grep -c skipped | sed 's/^/second run skipped: /'
 sleep 2
 python3 tests/player.py --url $SITE; rc=$?
+node tests/news_tabs.mjs $SITE "$work/token" || rc=1
 python3 tools/seed.py --url $SITE --token-file "$work/token" --remove
 [ $rc -ne 0 ] && compose logs 2>&1 | grep -iE "error|traceback" | tail -20
 exit $rc

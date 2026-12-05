@@ -90,7 +90,6 @@ export default function Terminal() {
   const [exitPrompt, setExitPrompt] = useState<{ resolve: (leave: boolean) => void } | null>(null)
   const [closed, setClosed] = useState(false)
   const [newsSeen, setNewsSeen] = useLocalStorage<number>("edita-ctf:news-seen", 0)
-  const news = useNews(ctfd, newsSeen, setNewsSeen)
   const [cwd, setCwd] = useLocalStorage<string[]>("edita-ctf:cwd", [])
   const [fsRoot, setFsRoot] = useState<FsNode | null>(null)
   // Cache for file contents: { [path]: content }
@@ -107,6 +106,7 @@ export default function Terminal() {
   useLayoutEffect(() => applyTheme(theme), [theme])
   // null while logged out; CTFd's session cookie is the source of truth
   const [account, setAccount] = useState<Account | null>(null)
+  const news = useNews(ctfd, account?.user.id ?? null, newsSeen, setNewsSeen)
 
   const reloadData = useCallback(async () => {
     setDetailCache({})
@@ -136,6 +136,20 @@ export default function Terminal() {
     await refreshAccount()
     await reloadData()
   }, [refreshAccount, reloadData])
+
+  // Logging in or out, or changing team, applies to every tab: they share a cookie
+  const session = useRef<BroadcastChannel | null>(null)
+  useEffect(() => {
+    if (typeof BroadcastChannel !== "function") return
+    const tabs = new BroadcastChannel("edita-ctf:session")
+    tabs.onmessage = () => refreshAll()
+    session.current = tabs
+    return () => tabs.close()
+  }, [refreshAll])
+  const sessionChanged = useCallback(async () => {
+    session.current?.postMessage("changed")
+    await refreshAll()
+  }, [refreshAll])
 
   // Load initial data on mount
   useEffect(() => {
@@ -590,10 +604,10 @@ export default function Terminal() {
       } catch (e) {
         return `team ${action}: ${errorText(e)}`
       }
-      await refreshAll()
+      await sessionChanged()
       return action === "create" ? `Team '${name}' created and joined!` : `Joined team '${name}'!`
     },
-    [account, refreshAll, askPassword, askNewPassword],
+    [account, sessionChanged, askPassword, askNewPassword],
   )
 
   // Profile management (display name)
@@ -632,7 +646,7 @@ export default function Terminal() {
           const answer = await askNewPassword("Password")
           if (answer.password === undefined) return `auth register: ${answer.error}`
           await ctfd.register(name, email, answer.password)
-          await refreshAll()
+          await sessionChanged()
           return "Registered and logged in. Next: team create <name>  or  team join <name>"
         }
         if (action === "login") {
@@ -641,12 +655,12 @@ export default function Terminal() {
           const password = await askPassword("Password:")
           if (password === null) return "auth login: cancelled"
           await ctfd.login(who, password)
-          await refreshAll()
+          await sessionChanged()
           return "Logged in."
         }
         if (action === "logout") {
           await ctfd.logout()
-          await refreshAll()
+          await sessionChanged()
           return "Logged out."
         }
       } catch (e) {
@@ -658,7 +672,7 @@ export default function Terminal() {
       }
       return "auth: unknown action. Use: auth register|login|logout|me"
     },
-    [account, teamName, refreshAll, askPassword, askNewPassword],
+    [account, teamName, sessionChanged, askPassword, askNewPassword],
   )
 
   const doTheme = useCallback(

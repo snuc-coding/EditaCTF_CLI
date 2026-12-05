@@ -76,8 +76,9 @@ Manage challenges in CTFd. The UI reads these tags:
 | `slug:<name>` | ID used in terminal commands; the numeric CTFd ID otherwise |
 | `difficulty:<level>` | Shown in listings |
 
-Notifications sent from CTFd's admin panel pop up in the terminal (checked every 30
-seconds) and are listed by `news`, as plain text.
+Notifications sent from CTFd's admin panel pop up in the terminal and are listed by
+`news`, as plain text. Logged-in players get them at once over CTFd's event stream, with
+one connection shared by all their tabs; guests poll every 30 seconds.
 
 Run CTFd in teams mode. For container challenges, put the connection command in
 `connection_info`:
