@@ -423,7 +423,7 @@ function formatCommandList(ctx: CliContext): string {
     const desc = entry.description || 'No description available.';
     lines.push(`  ${entry.name.padEnd(widest)}  ${desc}`);
   }
-  lines.push('', "Use 'help <command>' for detailed info.", 'Quote arguments that contain spaces: team create "Null Pointers" "my password"');
+  lines.push('', "Use 'help <command>' for detailed info.", 'Quote arguments that contain spaces: team create "Null Pointers" \'my password\'');
   return lines.join('\n');
 }
 
@@ -482,7 +482,7 @@ function stripAnsi(value: string): string {
 // CLI Runner
 export async function runCli(raw: string, ctx: CliContext): Promise<string> {
   const { tokens, unterminated } = tokenize(raw);
-  if (unterminated) return 'syntax error: missing closing "';
+  if (unterminated) return 'syntax error: missing closing quote';
   const parts = tokens.map((t) => t.value);
   const cmdName = parts[0] ?? '';
   const args = parts.slice(1);
