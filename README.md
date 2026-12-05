@@ -18,8 +18,16 @@ Made by EditaCTF :)
 
 ```sh
 pnpm install
-pnpm build   # static site in out/
+pnpm build       # static site in out/ (index.html, assets/, and everything in public/)
+pnpm typecheck   # the build itself does not check types
 ```
+
+## Dependencies
+
+Kept deliberately small: React, `cmd-ts` and `table` at runtime; esbuild, Tailwind (via
+PostCSS) and TypeScript to build. Versions are pinned, dependency install scripts are
+disabled, and releases must be a week old before pnpm will resolve them
+(`pnpm-workspace.yaml`).
 
 ## Challenges
 
@@ -38,5 +46,6 @@ Run CTFd in teams mode. For container challenges, put the connection command in
 
 ```sh
 pnpm test                    # command line parsing
+pnpm test:ui                 # browser smoke test of the built site; needs chromium
 bash tests/ctfd_phase0.sh    # throwaway CTFd with Podman; also runs the client checks
 ```

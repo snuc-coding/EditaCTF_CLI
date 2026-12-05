@@ -1,12 +1,6 @@
-onlyBuiltDependencies:
-  - '@tailwindcss/oxide'
-  - sharp
-
-overrides:
-  next@>=16.0.0-beta.0 <16.0.9: '>=16.0.9'
-  next@>=16.0.0-canary.0 <16.0.7: '>=16.0.7'
-
-# pnpm 11+ reads this instead of onlyBuiltDependencies
+# Supply-chain settings: no dependency may run install scripts, and new releases
+# must be a week old before they can be resolved.
 allowBuilds:
-  '@tailwindcss/oxide': true
-  sharp: true
+  '@tailwindcss/oxide': false
+  esbuild: false
+minimumReleaseAge: 10080

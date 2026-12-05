@@ -1,9 +1,6 @@
-"use client"
-
 import type React from "react"
 
-import { useCallback, useEffect, useMemo, useRef, useState, Suspense } from "react"
-import { useSearchParams } from "next/navigation"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { runCli, type CliContext, COMMANDS } from "@/lib/cli"
 import { createCtfd, type Account, type ChallengeDetail } from "@/lib/ctfd"
 import { buildFs } from "@/lib/fs"
@@ -74,8 +71,8 @@ function useLocalStorage<T>(key: string, initial: T) {
   return [state, setState] as const
 }
 
-function CTFTerminal() {
-  const searchParams = useSearchParams()
+export default function Terminal() {
+  const searchParams = useMemo(() => new URLSearchParams(window.location.search), [])
   const [history, setHistory] = useState<TerminalLine[]>([{ type: "system", text: WELCOME }])
   const [input, setInput] = useState("")
   const [pending, setPending] = useState(false)
@@ -89,12 +86,6 @@ function CTFTerminal() {
   const inputRef = useRef<HTMLInputElement>(null)
   const [cmdHistory, setCmdHistory] = useLocalStorage<string[]>("edita-ctf:cmd-history", [])
   const [cmdIndex, setCmdIndex] = useState<number>(-1)
-  // Prevent hydration mismatch: only render terminal after client loads
-  const [clientReady, setClientReady] = useState(false)
-  useEffect(() => {
-    setClientReady(true)
-  }, [])
-
   // null while logged out; CTFd's session cookie is the source of truth
   const [account, setAccount] = useState<Account | null>(null)
 
@@ -812,7 +803,6 @@ function CTFTerminal() {
     }
   }
 
-  if (!clientReady) return null
   return (
     <main className="min-h-[100dvh] bg-black text-emerald-200">
       <div className="mx-auto max-w-5xl px-4 py-6 md:py-8">
@@ -884,13 +874,5 @@ function CTFTerminal() {
         </div>
       </div>
     </main>
-  )
-}
-
-export default function Page() {
-  return (
-    <Suspense fallback={<div className="min-h-screen bg-neutral-950 text-emerald-500 p-4 font-mono">Loading terminal...</div>}>
-      <CTFTerminal />
-    </Suspense>
   )
 }

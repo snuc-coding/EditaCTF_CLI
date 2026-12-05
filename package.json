@@ -3,24 +3,26 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "build": "next build",
-    "dev": "next dev",
-    "test": "node tests/tokenize.ts"
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --serve",
+    "typecheck": "tsc --noEmit",
+    "test": "node tests/tokenize.ts",
+    "test:ui": "node tests/ui_smoke.mjs out"
   },
   "dependencies": {
-    "cmd-ts": "^0.14.3",
-    "next": "^16.0.0",
-    "react": "^19",
-    "react-dom": "^19",
-    "table": "^6.9.0"
+    "cmd-ts": "0.14.3",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "table": "6.9.0"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.1.9",
-    "@types/node": "^22",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "postcss": "^8.5",
-    "tailwindcss": "^4.1.9",
-    "typescript": "^5"
-  }
+    "@tailwindcss/postcss": "4.1.9",
+    "@types/react": "19.0.0",
+    "@types/react-dom": "19.0.0",
+    "esbuild": "0.28.2",
+    "postcss": "8.5.34",
+    "tailwindcss": "4.1.9",
+    "typescript": "5.0.2"
+  },
+  "type": "module"
 }

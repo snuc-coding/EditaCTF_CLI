@@ -3,8 +3,7 @@
 # dependencies
 /node_modules
 
-# next.js
-/.next/
+# build output
 /out/
 
 # production
