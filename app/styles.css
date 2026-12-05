@@ -17,6 +17,7 @@
   --color-term-muted: color-mix(in oklab, var(--base05) 82%, var(--base00));
   --color-term-faint: color-mix(in oklab, var(--base05) 45%, var(--base00));
   --color-term-accent: var(--base0B);
+  --color-term-close: var(--base08);
   --color-term-warn: var(--base09);
   --color-term-dir: var(--base0D);
   --color-term-data: var(--base0A);
@@ -28,4 +29,14 @@
   html, body {
     @apply bg-term-page text-term-fg;
   }
+}
+
+/* The page behind the window: a dot grid and a faint glow in two theme colours */
+.backdrop {
+  background-color: var(--color-term-page);
+  background-image:
+    radial-gradient(color-mix(in srgb, var(--base05) 16%, transparent) 1px, transparent 1.5px),
+    radial-gradient(60rem 40rem at 0% 0%, color-mix(in srgb, var(--base0C) 14%, transparent), transparent 70%),
+    radial-gradient(60rem 40rem at 100% 100%, color-mix(in srgb, var(--base0B) 12%, transparent), transparent 70%);
+  background-size: 22px 22px, 100% 100%, 100% 100%;
 }

@@ -8,10 +8,11 @@ import { renderLine } from "@/lib/render"
 import { applyTheme, DEFAULT_THEME, findTheme, THEMES } from "@/lib/theme"
 import { isSecretCommand, maskSecret, quoteArg, tokenize } from "@/lib/tokenize"
 import { table } from "table"
+import Banner from "@/app/banner"
 
 import type { FsNode, ChallengeMeta, TerminalLine } from "@/app/types"
 
-const WELCOME = ["Welcome to EditaCTF!", "Type 'help' to see available commands.", ""].join("\n")
+const BANNER: TerminalLine = { type: "banner", text: "" }
 const DEFAULT_HOST = "EditaCTF"
 const ctfd = createCtfd()
 
@@ -74,7 +75,8 @@ function useLocalStorage<T>(key: string, initial: T) {
 
 export default function Terminal() {
   const searchParams = useMemo(() => new URLSearchParams(window.location.search), [])
-  const [history, setHistory] = useState<TerminalLine[]>([{ type: "system", text: WELCOME }])
+  const [history, setHistory] = useState<TerminalLine[]>([BANNER])
+  const [now, setNow] = useState(() => new Date())
   const [input, setInput] = useState("")
   const [pending, setPending] = useState(false)
   // Tab completion candidates, shown under the prompt until the next key that changes the line
@@ -145,8 +147,15 @@ export default function Terminal() {
   }, [cwd, displayIdentity])
 
   useEffect(() => {
-    termEndRef.current?.scrollIntoView({ behavior: "smooth" })
+    // A fresh screen stays at the top, even where the banner is taller than the window
+    if (history.every((line) => line.type === "banner" || line.type === "system")) return
+    termEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
   }, [history, suggestions])
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 10_000)
+    return () => clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -221,6 +230,11 @@ export default function Terminal() {
 
   const doClear = useCallback(() => {
     setHistory([])
+    return ""
+  }, [])
+
+  const doFetch = useCallback(() => {
+    setHistory((h) => [...h, BANNER])
     return ""
   }, [])
 
@@ -793,6 +807,7 @@ export default function Terminal() {
           doProfile,
           doAuth,
           doTheme,
+          doFetch,
         }
         out = await runCli(line, cliContext)
       } catch {
@@ -822,6 +837,7 @@ export default function Terminal() {
       doProfile,
       doAuth,
       doTheme,
+      doFetch,
       doExport,
       refreshAll,
       displayIdentity,
@@ -859,37 +875,53 @@ export default function Terminal() {
     }
   }
 
+  const categories = new Set(challenges.map((c) => c.category)).size
+  const challengeSummary = challenges.length
+    ? `${challenges.length} in ${categories} ${categories === 1 ? "category" : "categories"}`
+    : account
+      ? "none yet"
+      : "log in to see"
+
   return (
-    <main className="min-h-[100dvh] bg-term-page text-term-fg">
-      <div className="mx-auto max-w-5xl px-4 py-6 md:py-8">
+    <main className="backdrop flex min-h-[100dvh] items-center justify-center px-2 py-2 md:px-4 md:py-6 text-term-fg">
+      <div className="w-full max-w-[83rem]">
         <div
-          className="rounded-lg border border-term-border bg-term-bg shadow-xl shadow-black/30"
+          className="flex h-[calc(100dvh-1rem)] md:h-[min(calc(100dvh-3rem),60rem)] flex-col overflow-hidden rounded-lg border border-term-border bg-term-bg shadow-xl shadow-black/30"
           role="region"
           aria-label="EditaCTF terminal"
         >
-          <header className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between border-b border-term-border px-3 py-2">
-            <div className="text-term-accent text-sm">
-              {DEFAULT_HOST} Terminal
-              {" · "}
-              <a href="/ctfd" className="underline text-term-muted hover:text-term-accent">
-                classic CTFd view
-              </a>
+          <header className="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-term-border px-3 py-2 text-xs">
+            <div aria-hidden="true" className="hidden sm:flex gap-1.5">
+              {["bg-term-close", "bg-term-warn", "bg-term-accent"].map((colour) => (
+                <span key={colour} className={`h-3 w-3 rounded-full ${colour}`} />
+              ))}
             </div>
-            <div className="text-term-muted text-xs">
-              {account ? `Signed in: ${displayIdentity} · Team: ${teamName}` : "Guest mode"}
-              {" · "}
-              Score: <span className="text-term-accent">{scoreDisplay}</span>
-              {" · "}
-              Solved: <span className="text-term-accent">{solvedCountDisplay}</span>
-              {account && !account.team && <span className="text-term-warn"> · ⚠️ Join a team to compete!</span>}
+            <div className="truncate text-term-muted">
+              {displayIdentity}@{DEFAULT_HOST}: {joinPath(cwd)}
             </div>
+            <a href="/ctfd" className="justify-self-end underline text-term-muted hover:text-term-accent">
+              classic CTFd view
+            </a>
           </header>
           <section
-            className="h-[70dvh] md:h-[72dvh] overflow-auto px-3 py-3 font-mono text-sm leading-6 select-text"
+            className="min-h-0 flex-1 overflow-auto px-3 py-3 font-mono text-sm leading-6 select-text"
             aria-live="polite"
             style={{ userSelect: "text", WebkitUserSelect: "text" }}
           >
             {history.map((line, i) => {
+              if (line.type === "banner") {
+                return (
+                  <Banner
+                    key={i}
+                    user={displayIdentity}
+                    team={account ? teamName : "log in to see"}
+                    challenges={challengeSummary}
+                    theme={theme}
+                    busy={pending}
+                    onRun={handleCommand}
+                  />
+                )
+              }
               const isTable = /[┌┐└┘├┤┬┴┼─│]/.test(line.text)
               return (
                 <div key={i} className={line.type === "input" ? "text-term-accent" : "text-term-fg"}>
@@ -952,12 +984,25 @@ export default function Terminal() {
             )}
             <div ref={termEndRef} />
           </section>
-          <footer className="border-t border-term-border px-3 py-2 text-[11px] text-term-muted">
-            {account
-              ? account.team
-                ? "Ready to compete! Use challenge <challenge-id> -s editaCTF{flag} to submit"
-                : "Create or join a team to compete: team create <name>"
-              : "Register with 'auth register <name> <email>' to start competing."}
+          <footer className="flex flex-wrap items-stretch border-t border-term-border text-xs text-term-muted">
+            <span className="bg-term-accent px-3 py-1.5 font-bold text-term-bg">{DEFAULT_HOST}</span>
+            <span className="px-3 py-1.5">
+              {account ? `Signed in: ${displayIdentity} · Team: ${teamName}` : "Guest mode"}
+              {" · "}
+              Score: <span className="text-term-accent">{scoreDisplay}</span>
+              {" · "}
+              Solved: <span className="text-term-accent">{solvedCountDisplay}</span>
+            </span>
+            <span className={`hidden lg:block min-w-0 flex-1 truncate px-3 py-1.5 text-right ${account && !account.team ? "text-term-warn" : ""}`}>
+              {account
+                ? account.team
+                  ? "Submit with: challenge <id> -s editaCTF{flag}"
+                  : "Join a team to compete: team create <name>"
+                : "New here? auth register <name> <email>"}
+            </span>
+            <time className="ml-auto border-l border-term-border px-3 py-1.5 tabular-nums">
+              {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+            </time>
           </footer>
         </div>
       </div>

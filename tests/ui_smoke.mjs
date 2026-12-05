@@ -38,6 +38,16 @@ try {
   const expect = (label, ok) => { console.log(`${ok ? "PASS" : "FAIL"} ui: ${label}`); failed ||= !ok }
 
   expect("link to the classic CTFd view", await evaluate(`!!document.querySelector('a[href="/ctfd"]')`))
+  const banner = await evaluate(`document.querySelector('[data-testid="banner"]').innerText`)
+  expect("welcome banner", banner.includes("guest@EditaCTF") && banner.includes("classic CTFd view") && banner.includes("editactf.tech"))
+  expect("banner starts at the top", await evaluate(`document.querySelector("section").scrollTop === 0`))
+  await evaluate(`[...document.querySelectorAll("button")].find((b) => b.innerText === "rules").click()`)
+  await sleep(600)
+  expect("starter button runs its command", (await evaluate(`document.querySelector("section").innerText`)).includes("EditaCTF Rules"))
+  await run("clear")
+  await run("fastfetch")
+  expect("fastfetch shows the banner again", await evaluate(`document.querySelectorAll('[data-testid="banner"]').length === 1`))
+  await run("clear")
   expect("renders the prompt", (await evaluate("document.body.innerText")).includes("guest@EditaCTF:/$"))
   expect("help", (await run("help")).includes("Available commands:"))
   expect("help <command>", (await run("help challenge")).toLowerCase().includes("submit"))
@@ -141,7 +151,7 @@ try {
   expect("help for a non-command", (await run("help constructor")).includes("No detailed help"))
   expect("--filter=text filters", (await run("challenges --filter=nomatch")).includes("No challenges found"))
   expect("every command has help", await (async () => {
-    for (const name of ["date", "help", "ls", "cd", "cat", "export", "challenge", "challenges", "clear", "pwd", "whoami", "open", "rules", "leaderboard", "teams", "reload", "team", "profile", "auth", "theme"])
+    for (const name of ["date", "help", "ls", "cd", "cat", "export", "challenge", "challenges", "clear", "pwd", "whoami", "open", "rules", "leaderboard", "teams", "reload", "team", "profile", "auth", "theme", "fastfetch"])
       if (!(await run(`help ${name}`)).includes("Usage:")) return false
     return true
   })())

@@ -36,6 +36,6 @@ export type TeamsRow = {
 }
 
 export type TerminalLine = {
-  type: "input" | "output" | "system"
+  type: "input" | "output" | "system" | "banner"
   text: string
 }

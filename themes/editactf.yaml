@@ -15,7 +15,7 @@ palette:
   base09: "#fbbf24" # warnings
   base0A: "#fcd34d" # json files
   base0B: "#6ee7b7" # prompt, links
-  base0C: "#a7f3d0" # text files
+  base0C: "#16a2b8" # text files, top of the logo (editactf.tech teal)
   base0D: "#34d399" # directories
   base0E: "#c4b5fd"
   base0F: "#a16207"

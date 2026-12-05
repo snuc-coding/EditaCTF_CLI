@@ -8,6 +8,7 @@ type CommandFactory = (ctx: CliContext) => ReturnType<Command>;
 export type CliContext = {
   doDate?: () => string;
   doTheme?: (name?: string) => string;
+  doFetch?: () => string;
   doLs: (target?: string) => string;
   doChallenge?: (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean }) => Promise<string>;
   doChallenges?: (opts: { filter?: string; all?: boolean; json?: boolean }) => string;
@@ -393,6 +394,18 @@ const makeThemeCommand: CommandFactory = function(ctx) {
   });
 };
 
+const makeFastfetchCommand: CommandFactory = function(ctx) {
+  return command({
+    name: 'fastfetch',
+    description: 'Show the welcome banner again',
+    args: {},
+    handler: function() {
+      if (!ctx.doFetch) return 'fastfetch: not implemented';
+      return ctx.doFetch();
+    },
+  });
+};
+
 // Command Map
 const commandMap: Record<string, CommandFactory> = {
   date: makeDateCommand,
@@ -415,6 +428,7 @@ const commandMap: Record<string, CommandFactory> = {
   profile: makeProfileCommand,
   auth: makeAuthCommand,
   theme: makeThemeCommand,
+  fastfetch: makeFastfetchCommand,
 };
 
 // Export list of available commands
@@ -457,6 +471,7 @@ const USAGE: Record<string, [string, string][]> = {
     ['challenges --json', 'Output as JSON'],
   ],
   clear: [['clear', 'Clear the terminal']],
+  fastfetch: [['fastfetch', 'Show the welcome banner again']],
   theme: [
     ['theme [list]', 'List colour themes'],
     ['theme <name>', 'Switch theme; remembered in this browser'],
