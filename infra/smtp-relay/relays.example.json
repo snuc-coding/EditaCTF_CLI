@@ -1,0 +1,24 @@
+{
+  "retry": { "min_delay": 30, "max_delay": 3600, "max_age_hours": 48 },
+  "relays": [
+    {
+      "name": "primary",
+      "host": "smtp.example-one.com",
+      "port": 587,
+      "security": "starttls",
+      "username": "apikey",
+      "password_env": "RELAY_PRIMARY_PASSWORD",
+      "limits": { "per_day": 300, "per_month": 9000 }
+    },
+    {
+      "name": "backup",
+      "host": "smtp.example-two.com",
+      "port": 465,
+      "security": "ssl",
+      "username": "ctf@example.org",
+      "password_env": "RELAY_BACKUP_PASSWORD",
+      "sender": "ctf@example.org",
+      "limits": { "per_minute": 20, "per_day": 500 }
+    }
+  ]
+}

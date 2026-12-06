@@ -1,0 +1,33 @@
+# Mail for CTFd through the failover relay in infra/smtp-relay (see its README).
+#   cp infra/smtp-relay/relays.example.json infra/smtp-relay/relays.json   (and edit it)
+#   podman-compose -f infra/compose.yml -f infra/compose.smtp-relay.yml up -d --build
+# Relay passwords go in infra/.env, named by "password_env" in relays.json.
+services:
+  smtp-relay:
+    build: ./smtp-relay
+    restart: unless-stopped
+    environment:
+      RELAY_CONFIG: /etc/smtp-relay/relays.json
+      RELAY_AUTH_USER: ${RELAY_AUTH_USER:-}
+      RELAY_AUTH_PASSWORD: ${RELAY_AUTH_PASSWORD:-}
+      RELAY_PRIMARY_PASSWORD: ${RELAY_PRIMARY_PASSWORD:-}
+      RELAY_BACKUP_PASSWORD: ${RELAY_BACKUP_PASSWORD:-}
+    volumes:
+      - ./smtp-relay/relays.json:/etc/smtp-relay/relays.json:ro
+      - smtp-relay-state:/var/lib/smtp-relay
+    read_only: true
+    cap_drop: [ALL]
+    networks: [front]   # CTFd reaches it here; no published port
+
+  ctfd:
+    environment:
+      MAIL_SERVER: smtp-relay
+      MAIL_PORT: "2525"
+      MAIL_USEAUTH: ${MAIL_USEAUTH:-}
+      MAIL_USERNAME: ${RELAY_AUTH_USER:-}
+      MAIL_PASSWORD: ${RELAY_AUTH_PASSWORD:-}
+      MAILFROM_ADDR: ${MAILFROM_ADDR:?set MAILFROM_ADDR in infra/.env (an address your relays may send as)}
+    depends_on: [smtp-relay]
+
+volumes:
+  smtp-relay-state: {}
