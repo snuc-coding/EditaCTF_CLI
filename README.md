@@ -60,9 +60,38 @@ nginx listens on `127.0.0.1:18081` over plain HTTP and expects TLS to end in fro
 
 ### NixOS
 
-`nix/package.nix` builds the UI and bundles the deploy files. A host module (kept with
-the host configuration) runs the stack as a rootless Podman service behind the host's
-nginx. After changing `pnpm-lock.yaml`, update the dependency hash in that file.
+`nix/package.nix` builds the UI and bundles the deploy files, and `nix/module.nix` is a
+NixOS module that runs the stack as a rootless Podman service behind the host's nginx,
+with a Cloudflare DNS-01 certificate. Import it from the host configuration, for example
+with this repo as a tack pin (a flake input works too: `nixosModules.default`):
+
+```nix
+imports = ["${inputs.editactf}/nix/module.nix"];
+
+custom.ctf = {
+  src = inputs.editactf;
+  host = "ctf.example.org";
+  environmentFile = "/run/secrets/ctf-env";   # DB_PASSWORD=..., SECRET_KEY=...
+  acme = {
+    email = "admin@example.org";
+    cloudflareTokenFile = "/run/secrets/cloudflare-dns-token";   # bare API token
+  };
+  challenges.ret2win = "${inputs.editactf}/challenges/ret2win";   # reachable at /pwn/ret2win
+};
+```
+
+The host needs `services.nginx` enabled. After changing `pnpm-lock.yaml`, update the
+dependency hash in `nix/package.nix`.
+
+**First deploy.** CTFd gives admin to whoever completes `/setup`, so set
+`custom.ctf.setup.enable = true` for the first run. That takes the public site down (503)
+and lets the stack answer to `localhost`, so only someone who can forward the port gets in:
+
+```sh
+ssh -L 18081:127.0.0.1:18081 <host>     # then open http://localhost:18081/setup
+```
+
+Finish the form (choose teams mode), then turn the option off again.
 
 ## Challenges
 

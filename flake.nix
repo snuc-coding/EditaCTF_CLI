@@ -8,6 +8,9 @@
       nixpkgs.lib.genAttrs ["x86_64-linux" "aarch64-linux"]
       (system: f nixpkgs.legacyPackages.${system});
   in {
+    # for hosts: imports = ["${inputs.editactf}/nix/module.nix"] works without flakes too
+    nixosModules.default = ./nix/module.nix;
+
     packages = eachSystem (pkgs: {default = pkgs.callPackage ./nix/package.nix {};});
 
     devShells = eachSystem (pkgs: {
