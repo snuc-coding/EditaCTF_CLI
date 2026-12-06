@@ -21,7 +21,7 @@ const LINKS = [
   ["editactf.tech", "https://www.editactf.tech/"],
   ["writeups", "https://editactfwriteups.vercel.app/"],
   ["github", "https://github.com/EditaCTF"],
-  ["discord", "https://discord.gg/editactf"],
+  ["discord", "https://discord.gg/ZQuqGUFh83"],
 ]
 
 type Props = {
