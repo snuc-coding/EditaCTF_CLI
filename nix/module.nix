@@ -46,6 +46,21 @@
 #
 # and is reachable at wss://<host>/pwn/ret2win.
 #
+# Mail (CTFd's verification and password-reset emails) goes through infra/smtp-relay,
+# which fails over between upstream relays and tracks their sending limits. Passwords
+# stay out of the nix store: each relay names a variable in environmentFile.
+#
+#   custom.ctf.mail = {
+#     enable = true;
+#     from = "ctf@example.org";    # an address every relay may send as
+#     relays = [
+#       {name = "primary"; host = "smtp.one.example"; username = "apikey";
+#        passwordEnv = "RELAY_PRIMARY_PASSWORD"; limits = {perDay = 300; perMonth = 9000;};}
+#       {name = "backup"; host = "smtp.two.example"; security = "ssl"; username = "ctf";
+#        passwordEnv = "RELAY_BACKUP_PASSWORD"; limits.perDay = 500;}
+#     ];
+#   };
+#
 # The host needs services.nginx enabled; the ACME terms are accepted here.
 #
 # Logs: journalctl -u editactf ; sudo -u editactf podman logs editactf_ctfd_1
@@ -123,11 +138,58 @@
     cfg.challenges;
   });
 
+  mail = cfg.mail;
+  passwordVars = lib.unique (lib.filter (v: v != null) (map (r: r.passwordEnv) mail.relays));
+
+  relayConfig = pkgs.writeText "editactf-smtp-relays.json" (builtins.toJSON ({
+      relays = map (r:
+        lib.filterAttrs (_: v: v != null) {
+          inherit (r) name host port security username sender timeout;
+          password_env = r.passwordEnv;
+          tls_verify = r.tlsVerify;
+          limits = lib.filterAttrs (_: v: v != null) {
+            per_minute = r.limits.perMinute;
+            per_hour = r.limits.perHour;
+            per_day = r.limits.perDay;
+            per_month = r.limits.perMonth;
+          };
+        })
+      mail.relays;
+    }
+    // mail.settings));
+
+  mailFile = pkgs.writeText "editactf-mail.json" (builtins.toJSON {
+    services = {
+      smtp-relay = {
+        image = "localhost/smtp-relay";
+        restart = "unless-stopped";
+        read_only = true;
+        cap_drop = ["ALL"];
+        environment =
+          {RELAY_CONFIG = "/etc/smtp-relay/relays.json";}
+          # compose substitutes these from the unit's environment (environmentFile)
+          // lib.genAttrs passwordVars (v: "\${${v}:-}");
+        volumes = [
+          "${relayConfig}:/etc/smtp-relay/relays.json:ro"
+          "smtp-relay-state:/var/lib/smtp-relay"
+        ];
+        networks = ["front"];
+      };
+      ctfd.environment = {
+        MAIL_SERVER = "smtp-relay";
+        MAIL_PORT = "2525";
+        MAILFROM_ADDR = mail.from;
+      };
+    };
+    volumes.smtp-relay-state = {};
+  });
+
   compose = lib.concatStringsSep " " ([
       "podman-compose -p ${user}"
       "-f ${package}/infra/compose.yml"
     ]
-    ++ lib.optional (cfg.challenges != {}) "-f ${home}/challenges.json");
+    ++ lib.optional (cfg.challenges != {}) "-f ${home}/challenges.json"
+    ++ lib.optional mail.enable "-f ${home}/mail.json");
 
   # in setup mode the stack also answers to the names a forwarded port is reached by
   stackHosts = [siteHost] ++ lib.optionals cfg.setup.enable ["localhost" "127.0.0.1"];
@@ -140,6 +202,10 @@
         podman build -t localhost/chal-${slug} ${source}
       '')
       cfg.challenges)}
+    ${lib.optionalString mail.enable ''
+      podman build -t localhost/smtp-relay ${package}/infra/smtp-relay
+      install -m 600 ${mailFile} ${home}/mail.json
+    ''}
     # relative paths in compose files resolve against the first file's directory
     install -m 600 ${challengeFile} ${home}/challenges.json
     ${compose} up -d
@@ -180,6 +246,71 @@ in {
         description = "File with a bare Cloudflare API token (Zone:DNS:Edit) for the DNS-01 challenge";
       };
     };
+    mail = {
+      enable = lib.mkEnableOption "outgoing mail for CTFd through a failover SMTP relay (infra/smtp-relay)";
+      from = lib.mkOption {
+        type = lib.types.str;
+        example = "ctf@example.org";
+        description = "Sender address CTFd uses; every relay must accept it (most providers want it verified)";
+      };
+      relays = lib.mkOption {
+        description = "Upstream relays in priority order: the first usable one is used";
+        default = [];
+        type = lib.types.listOf (lib.types.submodule {
+          options = {
+            name = lib.mkOption {
+              type = lib.types.str;
+              description = "Label for logs and status; its sending counters follow the name";
+            };
+            host = lib.mkOption {type = lib.types.str;};
+            port = lib.mkOption {
+              type = lib.types.nullOr lib.types.port;
+              default = null;
+              description = "Defaults to 587, 465 or 25 by security";
+            };
+            security = lib.mkOption {
+              type = lib.types.enum ["starttls" "ssl" "none"];
+              default = "starttls";
+            };
+            username = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+            };
+            passwordEnv = lib.mkOption {
+              type = lib.types.nullOr (lib.types.strMatching "[A-Z_][A-Z0-9_]*");
+              default = null;
+              description = "Name of a variable in environmentFile holding this relay's password";
+            };
+            sender = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "Envelope sender to use with this relay instead of the message's";
+            };
+            timeout = lib.mkOption {
+              type = lib.types.nullOr lib.types.ints.positive;
+              default = null;
+              description = "Seconds per network step (20 if unset)";
+            };
+            tlsVerify = lib.mkOption {
+              type = lib.types.bool;
+              default = true;
+            };
+            limits = lib.genAttrs ["perMinute" "perHour" "perDay" "perMonth"] (_:
+              lib.mkOption {
+                type = lib.types.nullOr lib.types.ints.positive;
+                default = null;
+                description = "Most recipients allowed in that UTC calendar window; unset for no limit";
+              });
+          };
+        });
+      };
+      settings = lib.mkOption {
+        type = lib.types.attrs;
+        default = {};
+        example = {retry.max_age_hours = 12;};
+        description = "Further top-level keys of the relay's relays.json (retry, max_queue, ...)";
+      };
+    };
     setup.enable = lib.mkEnableOption "first-run setup mode: the public site is closed and CTFd is reachable only through a forwarded port";
   };
 
@@ -188,6 +319,18 @@ in {
       {
         assertion = lib.all (slug: builtins.match "[a-z0-9-]+" slug != null) (lib.attrNames cfg.challenges);
         message = "custom.ctf.challenges: slugs may only contain a-z, 0-9 and '-'";
+      }
+      {
+        assertion = !mail.enable || mail.relays != [];
+        message = "custom.ctf.mail: enabled without any relays";
+      }
+      {
+        assertion = lib.length (lib.unique (map (r: r.name) mail.relays)) == lib.length mail.relays;
+        message = "custom.ctf.mail.relays: names must be unique";
+      }
+      {
+        assertion = lib.all (r: (r.username == null) == (r.passwordEnv == null)) mail.relays;
+        message = "custom.ctf.mail.relays: username and passwordEnv go together";
       }
     ];
 

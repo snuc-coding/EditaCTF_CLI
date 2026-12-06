@@ -80,6 +80,25 @@ custom.ctf = {
 };
 ```
 
+Outgoing mail (CTFd verification and password-reset emails) goes through the failover relay
+in `infra/smtp-relay`; on NixOS it is one option block, with each relay's password named
+by a variable in `environmentFile`:
+
+```nix
+custom.ctf.mail = {
+  enable = true;
+  from = "ctf@example.org";   # an address every relay may send as
+  relays = [
+    { name = "primary"; host = "smtp.one.example"; username = "apikey";
+      passwordEnv = "RELAY_PRIMARY_PASSWORD"; limits = { perDay = 300; perMonth = 9000; }; }
+    { name = "backup"; host = "smtp.two.example"; security = "ssl"; username = "ctf";
+      passwordEnv = "RELAY_BACKUP_PASSWORD"; limits.perDay = 500; }
+  ];
+};
+```
+
+See `infra/smtp-relay/README.md` for what it does and how to check its status.
+
 The host needs `services.nginx` enabled. After changing `pnpm-lock.yaml`, update the
 dependency hash in `nix/package.nix`.
 
