@@ -1,0 +1,56 @@
+# Docker Compose deployment on any host that runs Docker: Linux, or macOS and Windows
+# through Docker Desktop. Add this to the platform file, from the repo root:
+#
+#   docker compose -f infra/compose.yml -f examples/compose/compose.yml up -d --build
+#
+# Paths below are relative to infra/ (the first file's directory), as the platform's
+# own are. Secrets and settings come from infra/.env (see env.example here).
+#
+# What it adds to infra/compose.yml:
+#   caddy       TLS on 80/443 with an automatic certificate, in front of the stack's nginx
+#   chal-*      container challenges, set up for Docker (infra/compose.example.yml is Podman's)
+
+x-challenge: &challenge
+  restart: unless-stopped
+  read_only: true
+  cap_add: [SYS_ADMIN]
+  security_opt:
+    - seccomp=unconfined
+    - apparmor=unconfined
+  cgroup: private
+  # nsjail needs a writable cgroup v2 tree to give each connection its own limits.
+  # Docker mounts it read-only unless privileged (Podman has `unmask=`), so remount it,
+  # which SYS_ADMIN allows, and start the base image's usual entrypoint.
+  entrypoint: ["/bin/sh", "-c", "mount -o remount,rw /sys/fs/cgroup && exec /entrypoint.sh"]
+  mem_limit: 4g
+  pids_limit: 1024
+  cpus: 2
+  networks: [challenges]
+
+services:
+  caddy:
+    image: docker.io/library/caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_HOST: ${SITE_HOST:?set SITE_HOST in infra/.env}
+    volumes:
+      - ../examples/compose/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    networks: [front]
+    depends_on: [nginx]
+
+  # One service per challenge, named chal-<slug>; players reach it at /pwn/<slug>.
+  # Build the base image first (see README.md here).
+  chal-ret2win:
+    <<: *challenge
+    image: localhost/chal-ret2win
+    build: ../challenges/ret2win
+
+volumes:
+  caddy-data: {}
+  caddy-config: {}

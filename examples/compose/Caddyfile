@@ -1,0 +1,9 @@
+# TLS ends here. The stack's nginx reads the player's address from CF-Connecting-IP and
+# trusts it only from the private ranges in trusted-proxies.conf, so overwrite it with
+# the address Caddy actually sees, whatever the client sent.
+{$SITE_HOST} {
+	reverse_proxy nginx:80 {
+		header_up CF-Connecting-IP {remote_host}
+		flush_interval -1   # CTFd's event stream (notifications)
+	}
+}
