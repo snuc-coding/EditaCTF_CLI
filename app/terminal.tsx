@@ -99,7 +99,7 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
   const [cmdIndex, setCmdIndex] = useState<number>(-1)
   const {
     account, challenges, fsRoot, detailCache, setDetailCache, setChallengeList, theme, setThemeId, news,
-    refreshAll, refreshAccount, sessionChanged, leave, cmdHistory, setCmdHistory, registerSink,
+    refreshAll, refreshAccount, sessionChanged, leave, tabCount, closeTab, cmdHistory, setCmdHistory, registerSink,
   } = shared
   // Shared problems (a failed reload) are written into whichever tab is in front
   useEffect(() => registerSink(id, (text) => setHistory((h) => [...h, { type: "system", text }])), [registerSink, id])
@@ -212,7 +212,14 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
     return ""
   }, [])
 
-  const doExit = useCallback(async () => ((await leave()) ? "" : "exit: cancelled"), [leave])
+  // Another tab is left to go to, so only this one closes, without asking
+  const doExit = useCallback(async () => {
+    if (tabCount > 1) {
+      closeTab(id)
+      return ""
+    }
+    return (await leave()) ? "" : "exit: cancelled"
+  }, [tabCount, closeTab, id, leave])
 
   const openNews = news.setOpen
   const doNews = useCallback(() => {
@@ -1036,6 +1043,8 @@ type Shared = {
   refreshAccount: () => Promise<void>
   sessionChanged: () => Promise<void>
   leave: () => Promise<boolean> // asks first; true once the terminal has been closed
+  tabCount: number
+  closeTab: (id: number) => void
   cmdHistory: string[]
   setCmdHistory: React.Dispatch<React.SetStateAction<string[]>>
   registerSink: (tab: number, write: (text: string) => void) => () => void
@@ -1200,7 +1209,7 @@ export default function Terminal() {
 
   const shared: Shared = {
     account, challenges, fsRoot, detailCache, setDetailCache, setChallengeList, theme, setThemeId, news,
-    refreshAll, refreshAccount, sessionChanged, leave, cmdHistory, setCmdHistory, registerSink,
+    refreshAll, refreshAccount, sessionChanged, leave, tabCount: tabs.length, closeTab, cmdHistory, setCmdHistory, registerSink,
   }
 
   const tabButton = "cursor-pointer px-3 py-1.5 hover:text-term-accent"
