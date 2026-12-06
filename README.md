@@ -94,6 +94,11 @@ Run CTFd in teams mode. For container challenges, put the connection command in
 websocat --binary --ping-interval 30 wss://<site>/pwn/<slug>
 ```
 
+Players can also run `challenge <id> -c` to talk to the container from the terminal itself:
+each line they type is sent to it, and Ctrl-C or Ctrl-D disconnects. This is text only, so
+exploits that send raw bytes still need `websocat`. The command finds the container from the
+`/pwn/<slug>` in `connection_info`.
+
 ### Old (pre-CTFd) challenge files
 
 The original Supabase-backed platform served challenge downloads straight out of

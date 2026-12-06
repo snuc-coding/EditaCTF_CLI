@@ -11,7 +11,7 @@ export type CliContext = {
   doFetch?: () => string;
   doExit?: () => Promise<string>;
   doLs: (target?: string) => string;
-  doChallenge?: (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean }) => Promise<string>;
+  doChallenge?: (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean; connect?: boolean }) => Promise<string>;
   doChallenges?: (opts: { filter?: string; all?: boolean; json?: boolean }) => Promise<string>;
   doNews?: () => string;
   doClear?: () => string;
@@ -66,11 +66,12 @@ const makeChallengeCommand: CommandFactory = function(ctx) {
         hint: flag({ long: 'hint', short: 'h', description: 'Request a hint for the challenge' }),
         submit: option({ type: string, long: 'submit', short: 's', description: 'Submit a flag for the challenge' }),
         unlock: flag({ long: 'unlock', description: 'With --hint, spend points on locked hints' }),
+        connect: flag({ long: 'connect', short: 'c', description: 'Open a session with the challenge container' }),
         id: positional({ type: string, description: 'Challenge ID', displayName: 'id' }),
     },
-    handler: async function(args: { id: string; hint: boolean; submit?: string; unlock?: boolean }) {
+    handler: async function(args: { id: string; hint: boolean; submit?: string; unlock?: boolean; connect?: boolean }) {
       if (!ctx.doChallenge) return 'Challenge logic not implemented.';
-      return await ctx.doChallenge(args.id, { hint: args.hint, submit: args.submit, unlock: args.unlock });
+      return await ctx.doChallenge(args.id, { hint: args.hint, submit: args.submit, unlock: args.unlock, connect: args.connect });
     },
   });
 };
@@ -492,6 +493,7 @@ const USAGE: Record<string, [string, string][]> = {
     ['challenge <id>', 'Show a challenge'],
     ['challenge <id> -i [--unlock]', 'Show hints (--hint); --unlock spends points on locked ones'],
     ['challenge <id> -s <flag>', 'Submit a flag (--submit)'],
+    ['challenge <id> -c', 'Talk to its container in this terminal (--connect); Ctrl-C or Ctrl-D leaves'],
   ],
   challenges: [
     ['challenges [--all]', 'List challenges'],
@@ -553,7 +555,7 @@ function usageError(cmd: string, args: string[]): string | null {
     return args.some((a) => !a.startsWith('-')) ? null : `${cmd}: missing file`;
   }
   if (cmd === 'challenge') {
-    const options = ['-i', '-h', '--hint', '--unlock', '-s', '--submit'];
+    const options = ['-i', '-h', '--hint', '--unlock', '-s', '--submit', '-c', '--connect'];
     const submit = args.findIndex((a) => a === '-s' || a === '--submit');
     const value = args[submit + 1];
     if ((submit !== -1 && (!value || options.includes(value))) || args.includes('--submit=')) return 'challenge: missing flag to submit';
@@ -637,6 +639,7 @@ export async function runCli(raw: string, ctx: CliContext): Promise<string> {
       hint: ['--hint', '-i', '-h'].some((o) => args.some((a, i) => a === o && !(submitIndex !== -1 && i === submitIndex + 1))),
       submit: submitValue,
       unlock: args.includes('--unlock'),
+      connect: args.includes('--connect') || args.includes('-c'),
     };
   } else if (cmdName === 'challenges') {
     const filterIndex = args.findIndex((a) => a === '-f' || a === '--filter');

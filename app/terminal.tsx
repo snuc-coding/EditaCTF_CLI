@@ -8,6 +8,7 @@ import { renderLine } from "@/lib/render"
 import { useLocalStorage } from "@/lib/storage"
 import { applyTheme, DEFAULT_THEME, findTheme, THEMES } from "@/lib/theme"
 import { isSecretCommand, maskSecret, quoteArg, tokenize } from "@/lib/tokenize"
+import { openTunnel, splitLines, type Tunnel, tunnelSlug, tunnelUrl } from "@/lib/tunnel"
 import { table } from "table"
 import Banner from "@/app/banner"
 import { ClosedScreen, ExitDialog } from "@/app/exit"
@@ -80,6 +81,10 @@ export default function Terminal() {
   // Set while a running command waits for a password
   const [secretPrompt, setSecretPrompt] = useState<{ label: string; resolve: (value: string | null) => void } | null>(null)
   const [secret, setSecret] = useState("")
+  // Set while `challenge <id> -c` is attached to a container; tail is its unfinished last line
+  const [chat, setChat] = useState<{ tunnel: Tunnel; id: string } | null>(null)
+  const [sessionTail, setSessionTail] = useState("")
+  const [sessionInput, setSessionInput] = useState("")
   // Set while `exit` waits for confirmation
   const [exitPrompt, setExitPrompt] = useState<{ resolve: (leave: boolean) => void } | null>(null)
   const [closed, setClosed] = useState(false)
@@ -489,20 +494,71 @@ export default function Terminal() {
     [account, refreshAll],
   )
 
+  const doConnect = useCallback(
+    async (c: ChallengeMeta) => {
+      const slug = tunnelSlug((await fetchDetail(c)).connectionInfo)
+      if (!slug) return `challenge: '${c.id}' has no container to connect to`
+      return await new Promise<string>((resolve) => {
+        let rest = ""
+        const print = (...lines: string[]) => setHistory((h) => [...h, ...lines.map((text) => ({ type: "output" as const, text }))])
+        const tunnel = openTunnel(tunnelUrl(slug, window.location), {
+          open: () => {
+            setChat({ tunnel, id: c.id })
+            print(`Connected to ${c.id}. Lines you type are sent to it; Ctrl-C or Ctrl-D disconnects.`)
+          },
+          text: (chunk) => {
+            const split = splitLines(rest, chunk)
+            rest = split.rest
+            // A prompt that never ends its line must not grow without bound.
+            if (rest.length > 4096) {
+              split.lines.push(rest)
+              rest = ""
+            }
+            if (split.lines.length) print(split.lines.join("\n"))
+            setSessionTail(rest)
+          },
+          close: (reason) => {
+            setChat(null)
+            setSessionTail("")
+            setSessionInput("")
+            resolve([rest, `Disconnected: ${reason}`].filter(Boolean).join("\n"))
+          },
+        })
+      })
+    },
+    [fetchDetail],
+  )
+
+  const handleSessionKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!chat) return
+    if (e.key === "Enter") {
+      e.preventDefault()
+      const line = sessionInput
+      setSessionInput("")
+      setHistory((h) => [...h, { type: "input", text: `${sessionTail}${line}` }])
+      setSessionTail("")
+      chat.tunnel.send(line)
+    } else if ((e.key === "c" || e.key === "d") && e.ctrlKey) {
+      e.preventDefault()
+      chat.tunnel.close()
+    }
+  }
+
   const doChallenge = useCallback(
-    async (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean }) => {
+    async (id?: string, opts?: { hint?: boolean; submit?: string; unlock?: boolean; connect?: boolean }) => {
       if (!id) return "challenge: missing challenge id"
       const c = challenges.find((x) => x.id === id)
       if (!c) return `challenge: '${id}' not found`
       if (opts?.submit) return await doSubmit(c, opts.submit)
       try {
+        if (opts?.connect) return await doConnect(c)
         if (opts?.hint) return await showHints(c, Boolean(opts.unlock))
         return formatDetail(c, await fetchDetail(c))
       } catch (e) {
         return `challenge: ${errorText(e)}`
       }
     },
-    [challenges, doSubmit, showHints, formatDetail, fetchDetail],
+    [challenges, doSubmit, doConnect, showHints, formatDetail, fetchDetail],
   )
 
   const [initialNavDone, setInitialNavDone] = useState(false)
@@ -981,7 +1037,23 @@ export default function Terminal() {
                   </div>
                 )
               })}
-              {secretPrompt ? (
+              {chat ? (
+                <div className="flex items-center gap-2">
+                  {sessionTail && <span className="whitespace-pre text-term-fg">{sessionTail}</span>}
+                  <input
+                    key="session"
+                    ref={inputRef}
+                    aria-label={`Session with ${chat.id}`}
+                    autoComplete="off"
+                    className="flex-1 bg-transparent outline-none border-none text-term-bright placeholder:text-term-faint caret-term-accent"
+                    value={sessionInput}
+                    onChange={(e) => setSessionInput(e.target.value)}
+                    onKeyDown={handleSessionKeyDown}
+                    placeholder="Enter sends, Ctrl-C disconnects"
+                    autoFocus
+                  />
+                </div>
+              ) : secretPrompt ? (
                 <div className="flex items-center gap-2">
                   <span className="text-term-accent">{secretPrompt.label}</span>
                   <input

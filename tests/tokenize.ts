@@ -1,5 +1,6 @@
 // usage: node tests/tokenize.ts
 import assert from "node:assert/strict"
+import { sanitize, splitLines, tunnelSlug, tunnelUrl } from "../lib/tunnel.ts"
 import { isSecretCommand, maskSecret, quoteArg, tokenize } from "../lib/tokenize.ts"
 
 const words = (line: string) => tokenize(line).tokens.map((t) => t.value)
@@ -35,3 +36,12 @@ assert.equal(isSecretCommand("auth logout"), false)
 assert.equal(isSecretCommand("auth login me"), false)
 assert.equal(isSecretCommand('team join "Null Pointers"'), false)
 console.log("tokenize: all assertions passed")
+
+assert.equal(tunnelSlug("websocat --binary --ping-interval 30 wss://x.example/pwn/ret2win"), "ret2win")
+assert.equal(tunnelSlug("nc host 1337"), null)
+assert.equal(tunnelSlug(null), null)
+assert.equal(tunnelUrl("a-b", { protocol: "https:", host: "h.example" }), "wss://h.example/pwn/a-b")
+assert.equal(tunnelUrl("a", { protocol: "http:", host: "localhost:18081" }), "ws://localhost:18081/pwn/a")
+assert.equal(sanitize("\u001b[31mred\u001b[0m\u001b]0;title\u0007 ok\r\nx\u0000y\tz"), "red ok\nxy    z")
+assert.deepEqual(splitLines("par", "tial\nfull\nprompt: "), { lines: ["partial", "full"], rest: "prompt: " })
+assert.deepEqual(splitLines("", "abc"), { lines: [], rest: "abc" })
