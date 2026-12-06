@@ -1,0 +1,111 @@
+name: Monthly dependency bump
+
+# Opens (never merges) a PR that moves every direct dependency to its latest
+# release. The PR is only opened if:
+#   - every resolved version satisfies minimumReleaseAge from pnpm-workspace.yaml
+#   - `pnpm audit` reports nothing
+#   - lint, typecheck, tests and the nix package build still pass
+
+on:
+  schedule:
+    - cron: "0 6 1 * *" # 06:00 UTC on the 1st of each month
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dep-bump
+  cancel-in-progress: false
+
+env:
+  BRANCH: deps/monthly-bump
+
+jobs:
+  bump:
+    name: bump dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      # pnpm-workspace.yaml sets minimumReleaseAge (a week), so pnpm itself will not
+      # resolve anything younger than that.
+      - name: Update direct dependencies
+        run: |
+          nix develop -c pnpm install --frozen-lockfile
+          # empty save-prefix keeps the exact pins used in package.json
+          nix develop -c pnpm update --latest --config.save-prefix=
+
+      - name: Stop if nothing changed
+        id: diff
+        run: |
+          if git diff --quiet -- package.json pnpm-lock.yaml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No dependency updates available."
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Audit
+        if: steps.diff.outputs.changed == 'true'
+        run: nix develop -c pnpm audit --audit-level low
+
+      - name: Refresh the nix pnpmDeps hash
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          sed -i -E 's|(hash = )"sha256-[^"]*"|\1"sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="|' nix/package.nix
+          # the build is expected to fail and print the real hash
+          nix build --print-build-logs 2>&1 | tee build.log || true
+          new=$(grep -oE 'got:\s+sha256-[A-Za-z0-9+/=]+' build.log | head -n1 | awk '{print $2}')
+          if [ -z "$new" ]; then
+            echo "::error::could not determine the new pnpmDeps hash"
+            exit 1
+          fi
+          sed -i -E "s|(hash = )\"sha256-[^\"]*\"|\1\"$new\"|" nix/package.nix
+          rm build.log
+
+      - name: Verify
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          nix develop -c pnpm install --frozen-lockfile
+          nix develop -c pnpm lint
+          nix develop -c pnpm typecheck
+          nix develop -c pnpm test
+          nix develop -c pnpm build
+          nix develop -c pnpm test:ui
+          nix build --print-build-logs
+
+      - name: Open pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          # PRs opened with the default GITHUB_TOKEN do not trigger other workflows,
+          # so CI would not run on it. Set a BUMP_TOKEN secret (a PAT or app token with
+          # contents + pull-requests write) to get CI on the PR.
+          GH_TOKEN: ${{ secrets.BUMP_TOKEN || github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add package.json pnpm-lock.yaml nix/package.nix
+          git commit -m "bump dependencies ($(date -u +%Y-%m))"
+          git push --force origin "$BRANCH"
+
+          body="Automated monthly dependency bump.
+
+          - every version satisfies pnpm's minimumReleaseAge (a week)
+          - \`pnpm audit\` reports no issues
+          - lint, typecheck, tests, build and the nix package build passed
+
+          Review the changelogs and merge manually. This PR is never auto-merged."
+
+          if gh pr view "$BRANCH" --json state -q .state 2>/dev/null | grep -qx OPEN; then
+            gh pr edit "$BRANCH" --title "Monthly dependency bump $(date -u +%Y-%m)" --body "$body"
+          else
+            gh pr create --base main --head "$BRANCH" \
+              --title "Monthly dependency bump $(date -u +%Y-%m)" --body "$body"
+          fi
