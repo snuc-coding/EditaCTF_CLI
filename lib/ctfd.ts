@@ -197,6 +197,20 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
     throw new CtfdError(res.status, errors.join(" ") || `rejected by CTFd (HTTP ${res.status})`)
   }
 
+  // The CTF's configured name: CTFd's API only gives it to admins, but every page's <title> is it.
+  async function ctfName(): Promise<string | null> {
+    const res = await doFetch(`${base}/login`, { credentials: "same-origin" })
+    const title = /<title>([^<]*)<\/title>/i.exec(await res.text())?.[1]
+    const name = title
+      ?.replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&#39;|&#x27;/g, "'")
+      .replace(/&quot;/g, '"')
+      .trim()
+    return name || null
+  }
+
   const register = (name: string, email: string, password: string) =>
     submitForm("/register", { name, email, password })
 
@@ -280,6 +294,7 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
     createTeam,
     joinTeam,
     me,
+    ctfName,
     account,
     setName,
     attempt,

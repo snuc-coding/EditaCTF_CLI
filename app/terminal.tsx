@@ -113,6 +113,14 @@ export default function Terminal() {
     }
   }, [])
 
+  const [ctfName, setCtfName] = useState(DEFAULT_HOST)
+  useEffect(() => {
+    ctfd
+      .ctfName()
+      .then((name) => name && setCtfName(name))
+      .catch(() => {})
+  }, [])
+
   const refreshAccount = useCallback(async () => {
     try {
       setAccount(await ctfd.account())
@@ -1022,7 +1030,7 @@ export default function Terminal() {
             </section>
           </div>
           <footer className="flex flex-wrap items-stretch border-t border-term-border text-xs text-term-muted">
-            <span className="bg-term-accent px-3 py-1.5 font-bold text-term-bg">{DEFAULT_HOST}</span>
+            <span className="bg-term-accent px-3 py-1.5 font-bold text-term-bg">{ctfName}</span>
             <span className="px-3 py-1.5">
               {account ? `Signed in: ${displayIdentity} · Team: ${teamName}` : "Guest mode"}
               {" · "}
