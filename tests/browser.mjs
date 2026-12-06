@@ -57,7 +57,7 @@ async function attach(socketUrl, url, initScript) {
     for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code, text: type === "keyDown" && name === "Enter" ? "\r" : undefined })
   }
   const type = async (text) => {
-    await evaluate(`document.querySelector("input").focus()`)
+    await evaluate(`document.querySelector("[role=tabpanel]:not(.hidden) input").focus()`)
     await send("Input.insertText", { text })
     await sleep(100)
   }
@@ -83,8 +83,8 @@ async function attach(socketUrl, url, initScript) {
         await key("Enter", 13)
       }
       await sleep(settle)
-      for (let i = 0; i < 100 && !(await evaluate(`!!document.querySelector("input")`)); i++) await sleep(200)
-      const all = await evaluate(`document.querySelector("section").innerText`)
+      for (let i = 0; i < 100 && !(await evaluate(`!!document.querySelector("[role=tabpanel]:not(.hidden) input")`)); i++) await sleep(200)
+      const all = await evaluate(`document.querySelector("[role=tabpanel]:not(.hidden) section").innerText`)
       return all.slice(all.lastIndexOf("$ " + command.split(" ")[0]))
     },
     async screenshot(path) {

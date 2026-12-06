@@ -70,10 +70,19 @@ const getCommonPrefix = (arr: string[]) => {
   return prefix
 }
 
-export default function Terminal() {
+type PaneProps = {
+  id: number
+  active: boolean // the selected tab
+  shown: boolean // selected, and the window not minimized
+  home: boolean // the tab that opened the page acts on ?challenge= and ?path=
+  cwd: string[]
+  setCwd: (cwd: string[]) => void
+  shared: Shared
+}
+
+function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
   const searchParams = useMemo(() => new URLSearchParams(window.location.search), [])
   const [history, setHistory] = useState<TerminalLine[]>([BANNER])
-  const [now, setNow] = useState(() => new Date())
   const [input, setInput] = useState("")
   const [pending, setPending] = useState(false)
   // Tab completion candidates, shown under the prompt until the next key that changes the line
@@ -85,80 +94,22 @@ export default function Terminal() {
   const [chat, setChat] = useState<{ tunnel: Tunnel; id: string } | null>(null)
   const [sessionTail, setSessionTail] = useState("")
   const [sessionInput, setSessionInput] = useState("")
-  // Set while `exit` waits for confirmation
-  const [exitPrompt, setExitPrompt] = useState<{ resolve: (leave: boolean) => void } | null>(null)
-  const [closed, setClosed] = useState(false)
-  const [newsSeen, setNewsSeen] = useLocalStorage<number>("edita-ctf:news-seen", 0)
-  const [cwd, setCwd] = useLocalStorage<string[]>("edita-ctf:cwd", [])
-  const [fsRoot, setFsRoot] = useState<FsNode | null>(null)
-  const [challenges, setChallenges] = useState<ChallengeMeta[]>([])
-  const [detailCache, setDetailCache] = useState<Record<string, ChallengeDetail>>({})
   const termEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
-  const [cmdHistory, setCmdHistory] = useLocalStorage<string[]>("edita-ctf:cmd-history", [])
   const [cmdIndex, setCmdIndex] = useState<number>(-1)
-  const [themeId, setThemeId] = useLocalStorage<string>("edita-ctf:theme", DEFAULT_THEME)
-  // A stored theme may since have been removed
-  const theme = findTheme(themeId) ?? THEMES[0]
-  useLayoutEffect(() => applyTheme(theme), [theme])
-  // null while logged out; CTFd's session cookie is the source of truth
-  const [account, setAccount] = useState<Account | null>(null)
-  const news = useNews(ctfd, account?.user.id ?? null, newsSeen, setNewsSeen)
-
-  const reloadData = useCallback(async () => {
-    setDetailCache({})
-    try {
-      const list = await ctfd.listChallenges()
-      setChallenges(list)
-      setFsRoot(buildFs(list))
-    } catch (e) {
-      setChallenges([])
-      setFsRoot(buildFs([]))
-      setHistory((h) => [...h, { type: "system", text: `Challenges unavailable: ${errorText(e)}` }])
-    }
-  }, [])
-
-  const [ctfName, setCtfName] = useState(DEFAULT_HOST)
+  const {
+    account, challenges, fsRoot, detailCache, setDetailCache, setChallengeList, theme, setThemeId, news,
+    refreshAll, refreshAccount, sessionChanged, leave, cmdHistory, setCmdHistory, registerSink,
+  } = shared
+  // Shared problems (a failed reload) are written into whichever tab is in front
+  useEffect(() => registerSink(id, (text) => setHistory((h) => [...h, { type: "system", text }])), [registerSink, id])
+  // A tab closed mid-session must not leave the connection open
+  const chatRef = useRef<Tunnel | null>(null)
+  chatRef.current = chat?.tunnel ?? null
+  useEffect(() => () => chatRef.current?.close(), [])
   useEffect(() => {
-    ctfd
-      .ctfName()
-      .then((name) => name && setCtfName(name))
-      .catch(() => {})
-  }, [])
-
-  const refreshAccount = useCallback(async () => {
-    try {
-      setAccount(await ctfd.account())
-    } catch (e) {
-      setAccount(null)
-      setHistory((h) => [...h, { type: "system", text: `Account unavailable: ${errorText(e)}` }])
-    }
-  }, [])
-
-  // Login, logout and team changes all alter what CTFd lets us see.
-  const refreshAll = useCallback(async () => {
-    await refreshAccount()
-    await reloadData()
-  }, [refreshAccount, reloadData])
-
-  // Logging in or out, or changing team, applies to every tab: they share a cookie
-  const session = useRef<BroadcastChannel | null>(null)
-  useEffect(() => {
-    if (typeof BroadcastChannel !== "function") return
-    const tabs = new BroadcastChannel("edita-ctf:session")
-    tabs.onmessage = () => refreshAll()
-    session.current = tabs
-    return () => tabs.close()
-  }, [refreshAll])
-  const sessionChanged = useCallback(async () => {
-    session.current?.postMessage("changed")
-    await refreshAll()
-  }, [refreshAll])
-
-  // Load initial data on mount
-  useEffect(() => {
-    refreshAll()
-  }, [refreshAll])
+    if (shown) inputRef.current?.focus()
+  }, [shown])
 
   const displayIdentity = account?.user.name ?? "guest"
   const teamName = account?.team?.name ?? "none"
@@ -178,10 +129,6 @@ export default function Terminal() {
     termEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
   }, [history, suggestions])
 
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 10_000)
-    return () => clearInterval(timer)
-  }, [])
 
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
@@ -197,9 +144,10 @@ export default function Terminal() {
       inputRef.current?.focus()
     }
 
+    if (!shown) return
     document.addEventListener("click", handleClick)
     return () => document.removeEventListener("click", handleClick)
-  }, [])
+  }, [shown])
 
   const resolvePath = useCallback(
     (argPath?: string) => {
@@ -264,15 +212,7 @@ export default function Terminal() {
     return ""
   }, [])
 
-  const doExit = useCallback(async () => {
-    const leave = await new Promise<boolean>((resolve) => setExitPrompt({ resolve }))
-    setExitPrompt(null)
-    if (!leave) return "exit: cancelled"
-    // Browsers only honour this for tabs a script opened; otherwise show the closed screen
-    window.close()
-    setClosed(true)
-    return ""
-  }, [])
+  const doExit = useCallback(async () => ((await leave()) ? "" : "exit: cancelled"), [leave])
 
   const openNews = news.setOpen
   const doNews = useCallback(() => {
@@ -323,8 +263,7 @@ export default function Terminal() {
       let current = challenges
       try {
         current = await ctfd.listChallenges()
-        setChallenges(current)
-        setFsRoot(buildFs(current))
+        setChallengeList(current)
       } catch {
         // fall back to what was loaded before
       }
@@ -369,7 +308,7 @@ export default function Terminal() {
 
       return output + summary + solved
     },
-    [challenges, account],
+    [challenges, account, setChallengeList],
   )
 
   const fetchDetail = useCallback(
@@ -379,7 +318,7 @@ export default function Terminal() {
       setDetailCache((cache) => ({ ...cache, [c.id]: detail }))
       return detail
     },
-    [detailCache],
+    [detailCache, setDetailCache],
   )
 
   const formatDetail = useCallback((c: ChallengeMeta, d: ChallengeDetail) => {
@@ -561,7 +500,7 @@ export default function Terminal() {
     [challenges, doSubmit, doConnect, showHints, formatDetail, fetchDetail],
   )
 
-  const [initialNavDone, setInitialNavDone] = useState(false)
+  const [initialNavDone, setInitialNavDone] = useState(!home)
 
   useEffect(() => {
     if (initialNavDone || !challenges.length || !fsRoot) return
@@ -978,31 +917,9 @@ export default function Terminal() {
       ? "none yet"
       : "log in to see"
 
-  if (closed) return <ClosedScreen onReopen={() => setClosed(false)} />
-
   return (
-    <main className="backdrop flex min-h-[100dvh] items-center justify-center px-2 py-2 md:px-4 md:py-6 text-term-fg">
-      <div className="w-full max-w-[83rem]">
-        <div
-          className="flex h-[calc(100dvh-1rem)] md:h-[min(calc(100dvh-3rem),60rem)] flex-col overflow-hidden rounded-lg border border-term-border bg-term-bg shadow-xl shadow-black/30"
-          role="region"
-          aria-label="EditaCTF terminal"
-        >
-          <header className="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_auto_1fr] items-center gap-3 border-b border-term-border px-3 py-2 text-xs">
-            <div aria-hidden="true" className="hidden sm:flex gap-1.5">
-              {["bg-term-close", "bg-term-warn", "bg-term-accent"].map((colour) => (
-                <span key={colour} className={`h-3 w-3 rounded-full ${colour}`} />
-              ))}
-            </div>
-            <div className="truncate text-term-muted">
-              {displayIdentity}@{DEFAULT_HOST}: {joinPath(cwd)}
-            </div>
-            <a href="/ctfd" className="justify-self-end underline text-term-muted hover:text-term-accent">
-              classic CTFd view
-            </a>
-          </header>
-          <div className="relative flex min-h-0 flex-1 flex-col">
-            <NewsOverlay news={news} />
+    <div className={active ? "flex min-h-0 flex-1 flex-col" : "hidden"} role="tabpanel" id={`tab-${id}`}>
+      <div className="relative flex min-h-0 flex-1 flex-col">
             <section
               className="min-h-0 flex-1 overflow-auto px-3 py-3 font-mono text-sm leading-6 select-text"
               aria-live="polite"
@@ -1100,38 +1017,313 @@ export default function Terminal() {
               )}
               <div ref={termEndRef} />
             </section>
-          </div>
-          <footer className="flex flex-wrap items-stretch border-t border-term-border text-xs text-term-muted">
-            <span className="bg-term-accent px-3 py-1.5 font-bold text-term-bg">{ctfName}</span>
-            <span className="px-3 py-1.5">
-              {account ? `Signed in: ${displayIdentity} · Team: ${teamName}` : "Guest mode"}
-              {" · "}
-              Score: <span className="text-term-accent">{scoreDisplay}</span>
-              {" · "}
-              Solved: <span className="text-term-accent">{solvedCountDisplay}</span>
-            </span>
-            <span className={`hidden lg:block min-w-0 flex-1 truncate px-3 py-1.5 text-right ${account && !account.team ? "text-term-warn" : ""}`}>
-              {account
-                ? account.team
-                  ? "Submit with: challenge <id> -s editaCTF{flag}"
-                  : "Join a team to compete: team create <name>"
-                : "New here? auth register <name> <email>"}
-            </span>
-            <button
-              type="button"
-              aria-expanded={news.open}
-              onClick={() => news.setOpen(!news.open)}
-              className="ml-auto cursor-pointer border-l border-term-border px-3 py-1.5 hover:text-term-accent"
-            >
-              news{news.unread > 0 && <span className="ml-1 rounded bg-term-warn px-1 font-bold text-term-bg">{news.unread}</span>}
-            </button>
-            <time className="border-l border-term-border px-3 py-1.5 tabular-nums">
-              {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-            </time>
-          </footer>
-        </div>
       </div>
+    </div>
+  )
+}
+
+type Shared = {
+  account: Account | null
+  challenges: ChallengeMeta[]
+  fsRoot: FsNode | null
+  detailCache: Record<string, ChallengeDetail>
+  setDetailCache: React.Dispatch<React.SetStateAction<Record<string, ChallengeDetail>>>
+  setChallengeList: (list: ChallengeMeta[]) => void
+  theme: ReturnType<typeof findTheme> & object
+  setThemeId: (id: string) => void
+  news: ReturnType<typeof useNews>
+  refreshAll: () => Promise<void>
+  refreshAccount: () => Promise<void>
+  sessionChanged: () => Promise<void>
+  leave: () => Promise<boolean> // asks first; true once the terminal has been closed
+  cmdHistory: string[]
+  setCmdHistory: React.Dispatch<React.SetStateAction<string[]>>
+  registerSink: (tab: number, write: (text: string) => void) => () => void
+}
+
+const MAX_TABS = 8
+
+// What every tab shares: the signed-in account, the challenges, the theme and the news.
+// Each tab has its own history, working directory and connection.
+export default function Terminal() {
+  const [now, setNow] = useState(() => new Date())
+  const [closed, setClosed] = useState(false)
+  const [minimized, setMinimized] = useState(false)
+  const [maximized, setMaximized] = useState(false)
+  // Set while `exit`, or the close button, waits for confirmation
+  const [exitPrompt, setExitPrompt] = useState<{ resolve: (leave: boolean) => void } | null>(null)
+  const leave = useCallback(async () => {
+    const yes = await new Promise<boolean>((resolve) => setExitPrompt({ resolve }))
+    setExitPrompt(null)
+    if (!yes) return false
+    // Browsers only honour this for tabs a script opened; otherwise show the closed screen
+    window.close()
+    setClosed(true)
+    return true
+  }, [])
+  const [newsSeen, setNewsSeen] = useLocalStorage<number>("edita-ctf:news-seen", 0)
+  const [fsRoot, setFsRoot] = useState<FsNode | null>(null)
+  const [challenges, setChallenges] = useState<ChallengeMeta[]>([])
+  const [detailCache, setDetailCache] = useState<Record<string, ChallengeDetail>>({})
+  const [cmdHistory, setCmdHistory] = useLocalStorage<string[]>("edita-ctf:cmd-history", [])
+  const [themeId, setThemeId] = useLocalStorage<string>("edita-ctf:theme", DEFAULT_THEME)
+  // A stored theme may since have been removed
+  const theme = findTheme(themeId) ?? THEMES[0]
+  useLayoutEffect(() => applyTheme(theme), [theme])
+  // null while logged out; CTFd's session cookie is the source of truth
+  const [account, setAccount] = useState<Account | null>(null)
+  const news = useNews(ctfd, account?.user.id ?? null, newsSeen, setNewsSeen)
+
+  // Tabs: the first one, which opened the page, keeps its working directory across reloads
+  const [tabs, setTabs] = useState([1])
+  const [activeTab, setActiveTab] = useState(1)
+  const nextTab = useRef(2)
+  const [homeCwd, setHomeCwd] = useLocalStorage<string[]>("edita-ctf:cwd", [])
+  const [otherCwds, setOtherCwds] = useState<Record<number, string[]>>({})
+  const cwdOf = (id: number) => (id === 1 ? homeCwd : (otherCwds[id] ?? []))
+  const setCwdOf = (id: number) => (cwd: string[]) =>
+    id === 1 ? setHomeCwd(cwd) : setOtherCwds((all) => ({ ...all, [id]: cwd }))
+
+  const openTab = useCallback(() => {
+    if (tabs.length >= MAX_TABS) return
+    const id = nextTab.current++
+    setOtherCwds((all) => ({ ...all, [id]: [...(activeTab === 1 ? homeCwd : (all[activeTab] ?? []))] }))
+    setTabs((t) => [...t, id])
+    setActiveTab(id)
+  }, [tabs.length, activeTab, homeCwd])
+
+  const closeTab = useCallback(
+    (id: number) => {
+      if (tabs.length < 2) return
+      const at = tabs.indexOf(id)
+      const rest = tabs.filter((t) => t !== id)
+      setTabs(rest)
+      setOtherCwds(({ [id]: _gone, ...others }) => others)
+      if (id === activeTab) setActiveTab(rest[Math.min(at, rest.length - 1)])
+    },
+    [tabs, activeTab],
+  )
+
+  // Browsers keep Ctrl-T and Ctrl-W for themselves, so these use Alt.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || closed) return
+      const digit = /^Digit([1-9])$/.exec(e.code)?.[1]
+      if (e.code === "KeyT") openTab()
+      else if (e.code === "KeyW") closeTab(activeTab)
+      else if (digit && tabs[Number(digit) - 1] !== undefined) setActiveTab(tabs[Number(digit) - 1])
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [openTab, closeTab, activeTab, tabs, closed])
+
+  // Errors are written into the tab in front
+  const sinks = useRef(new Map<number, (text: string) => void>())
+  const frontTab = useRef(activeTab)
+  frontTab.current = activeTab
+  const registerSink = useCallback((tab: number, write: (text: string) => void) => {
+    sinks.current.set(tab, write)
+    return () => {
+      sinks.current.delete(tab)
+    }
+  }, [])
+  const notify = useCallback((text: string) => sinks.current.get(frontTab.current)?.(text), [])
+
+  const setChallengeList = useCallback((list: ChallengeMeta[]) => {
+    setChallenges(list)
+    setFsRoot(buildFs(list))
+  }, [])
+
+  const reloadData = useCallback(async () => {
+    setDetailCache({})
+    try {
+      setChallengeList(await ctfd.listChallenges())
+    } catch (e) {
+      setChallengeList([])
+      notify(`Challenges unavailable: ${errorText(e)}`)
+    }
+  }, [notify, setChallengeList])
+
+  const [ctfName, setCtfName] = useState(DEFAULT_HOST)
+  useEffect(() => {
+    ctfd
+      .ctfName()
+      .then((name) => name && setCtfName(name))
+      .catch(() => {})
+  }, [])
+
+  const refreshAccount = useCallback(async () => {
+    try {
+      setAccount(await ctfd.account())
+    } catch (e) {
+      setAccount(null)
+      notify(`Account unavailable: ${errorText(e)}`)
+    }
+  }, [notify])
+
+  // Login, logout and team changes all alter what CTFd lets us see.
+  const refreshAll = useCallback(async () => {
+    await refreshAccount()
+    await reloadData()
+  }, [refreshAccount, reloadData])
+
+  // Logging in or out, or changing team, applies to every browser tab: they share a cookie
+  const session = useRef<BroadcastChannel | null>(null)
+  useEffect(() => {
+    if (typeof BroadcastChannel !== "function") return
+    const channel = new BroadcastChannel("edita-ctf:session")
+    channel.onmessage = () => refreshAll()
+    session.current = channel
+    return () => channel.close()
+  }, [refreshAll])
+  const sessionChanged = useCallback(async () => {
+    session.current?.postMessage("changed")
+    await refreshAll()
+  }, [refreshAll])
+
+  // Load initial data on mount
+  useEffect(() => {
+    refreshAll()
+  }, [refreshAll])
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 10_000)
+    return () => clearInterval(timer)
+  }, [])
+
+  const displayIdentity = account?.user.name ?? "guest"
+  const teamName = account?.team?.name ?? "none"
+  const scoreDisplay = account?.team?.score ?? 0
+  const solvedCountDisplay = account?.team?.solvedIds.length ?? 0
+
+  const shared: Shared = {
+    account, challenges, fsRoot, detailCache, setDetailCache, setChallengeList, theme, setThemeId, news,
+    refreshAll, refreshAccount, sessionChanged, leave, cmdHistory, setCmdHistory, registerSink,
+  }
+
+  const tabButton = "cursor-pointer px-3 py-1.5 hover:text-term-accent"
+  const windowButton = "h-3 w-3 cursor-pointer rounded-full hover:opacity-70"
+
+  // Leaving closes every tab, and their connections with them
+  if (closed) return <ClosedScreen onReopen={() => setClosed(false)} />
+
+  return (
+    <>
+      <main className={`backdrop flex min-h-[100dvh] items-center justify-center text-term-fg ${maximized ? "" : "px-2 py-2 md:px-4 md:py-6"}`}>
+        <div className={`w-full ${maximized ? "" : "max-w-[83rem]"}`}>
+          <div
+            className={`flex flex-col overflow-hidden border border-term-border bg-term-bg shadow-xl shadow-black/30 ${
+              maximized
+                ? "h-[100dvh] rounded-none border-0"
+                : minimized
+                  ? "rounded-lg"
+                  : "h-[calc(100dvh-1rem)] rounded-lg md:h-[min(calc(100dvh-3rem),60rem)]"
+            }`}
+            role="region"
+            aria-label="EditaCTF terminal"
+          >
+            <div className="flex items-stretch border-b border-term-border text-xs text-term-muted">
+              <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-stretch overflow-x-auto">
+              {tabs.map((id, n) => {
+                const dir = cwdOf(id).slice(-1)[0] ?? "/"
+                const current = id === activeTab
+                return (
+                  <div key={id} className={`flex items-stretch border-r border-term-border ${current ? "bg-term-page text-term-fg" : ""}`}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={current}
+                      aria-controls={`tab-${id}`}
+                      title={`Alt+${n + 1}`}
+                      className={`max-w-[10rem] truncate ${tabButton} ${current ? "text-term-accent" : ""}`}
+                      onClick={() => setActiveTab(id)}
+                    >
+                      {n + 1}: {dir}
+                    </button>
+                    {tabs.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Close tab ${n + 1}`}
+                        title="Close (Alt+W)"
+                        className="cursor-pointer pr-2 hover:text-term-warn"
+                        onClick={() => closeTab(id)}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+              {tabs.length < MAX_TABS && (
+                <button type="button" aria-label="New tab" title="New tab (Alt+T)" className={tabButton} onClick={openTab}>
+                  +
+                </button>
+              )}
+              </div>
+              <a href="/ctfd" className="ml-auto hidden self-center whitespace-nowrap px-3 underline hover:text-term-accent sm:block">
+                classic CTFd view
+              </a>
+              <div className="ml-auto flex items-center gap-1.5 px-3 sm:ml-0">
+                <button
+                  type="button"
+                  aria-label={minimized ? "Restore" : "Minimize"}
+                  title={minimized ? "Restore" : "Minimize"}
+                  className={`${windowButton} bg-term-warn`}
+                  onClick={() => setMinimized(!minimized)}
+                />
+                <button
+                  type="button"
+                  aria-label={maximized ? "Unmaximize" : "Maximize"}
+                  title={maximized ? "Unmaximize" : "Maximize"}
+                  className={`${windowButton} bg-term-accent`}
+                  onClick={() => {
+                    setMaximized(!maximized)
+                    setMinimized(false)
+                  }}
+                />
+                <button type="button" aria-label="Close" title="Close (exit)" className={`${windowButton} bg-term-close`} onClick={leave} />
+              </div>
+            </div>
+            <div className={minimized ? "hidden" : "relative flex min-h-0 flex-1 flex-col"}>
+              <NewsOverlay news={news} />
+              {tabs.map((id) => (
+                <Pane key={id} id={id} active={id === activeTab} shown={id === activeTab && !minimized} home={id === 1} cwd={cwdOf(id)} setCwd={setCwdOf(id)} shared={shared} />
+              ))}
+            </div>
+            <footer hidden={minimized} className="flex flex-wrap items-stretch border-t border-term-border text-xs text-term-muted">
+              <span className="bg-term-accent px-3 py-1.5 font-bold text-term-bg">{ctfName}</span>
+              <span className="px-3 py-1.5">
+                {account ? `Signed in: ${displayIdentity} · Team: ${teamName}` : "Guest mode"}
+                {" · "}
+                Score: <span className="text-term-accent">{scoreDisplay}</span>
+                {" · "}
+                Solved: <span className="text-term-accent">{solvedCountDisplay}</span>
+              </span>
+              <span className={`hidden lg:block min-w-0 flex-1 truncate px-3 py-1.5 text-right ${account && !account.team ? "text-term-warn" : ""}`}>
+                {account
+                  ? account.team
+                    ? "Submit with: challenge <id> -s editaCTF{flag}"
+                    : "Join a team to compete: team create <name>"
+                  : "New here? auth register <name> <email>"}
+              </span>
+              <button
+                type="button"
+                aria-expanded={news.open}
+                onClick={() => news.setOpen(!news.open)}
+                className="ml-auto cursor-pointer border-l border-term-border px-3 py-1.5 hover:text-term-accent"
+              >
+                news{news.unread > 0 && <span className="ml-1 rounded bg-term-warn px-1 font-bold text-term-bg">{news.unread}</span>}
+              </button>
+              <time className="border-l border-term-border px-3 py-1.5 tabular-nums">
+                {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              </time>
+            </footer>
+          </div>
+        </div>
+      </main>
       {exitPrompt && <ExitDialog onAnswer={exitPrompt.resolve} />}
-    </main>
+    </>
   )
 }
