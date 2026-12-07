@@ -106,6 +106,8 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
   // A tab closed mid-session must not leave the connection open
   const chatRef = useRef<Tunnel | null>(null)
   chatRef.current = chat?.tunnel ?? null
+  // The session's unfinished line, such as a prompt. Sending a line takes it into the history.
+  const sessionRest = useRef("")
   useEffect(() => () => chatRef.current?.close(), [])
   useEffect(() => {
     if (shown) inputRef.current?.focus()
@@ -445,7 +447,7 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
       const slug = tunnelSlug((await fetchDetail(c)).connectionInfo)
       if (!slug) return `challenge: '${c.id}' has no container to connect to`
       return await new Promise<string>((resolve) => {
-        let rest = ""
+        sessionRest.current = ""
         const print = (...lines: string[]) => setHistory((h) => [...h, ...lines.map((text) => ({ type: "output" as const, text }))])
         const tunnel = openTunnel(tunnelUrl(slug, window.location), {
           open: () => {
@@ -453,21 +455,22 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
             print(`Connected to ${c.id}. Lines you type are sent to it; Ctrl-C or Ctrl-D disconnects.`)
           },
           text: (chunk) => {
-            const split = splitLines(rest, chunk)
-            rest = split.rest
+            const split = splitLines(sessionRest.current, chunk)
+            let rest = split.rest
             // A prompt that never ends its line must not grow without bound.
             if (rest.length > 4096) {
               split.lines.push(rest)
               rest = ""
             }
             if (split.lines.length) print(split.lines.join("\n"))
+            sessionRest.current = rest
             setSessionTail(rest)
           },
           close: (reason) => {
             setChat(null)
             setSessionTail("")
             setSessionInput("")
-            resolve([rest, `Disconnected: ${reason}`].filter(Boolean).join("\n"))
+            resolve([sessionRest.current, `Disconnected: ${reason}`].filter(Boolean).join("\n"))
           },
         })
       })
@@ -483,6 +486,7 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
       setSessionInput("")
       setHistory((h) => [...h, { type: "input", text: `${sessionTail}${line}` }])
       setSessionTail("")
+      sessionRest.current = ""
       chat.tunnel.send(line)
     } else if ((e.key === "c" || e.key === "d") && e.ctrlKey) {
       e.preventDefault()

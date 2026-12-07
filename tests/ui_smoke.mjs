@@ -294,6 +294,27 @@ try {
   expect("cancelling close keeps the terminal", !(await dialog()) && !(await closed()))
   expect("title bar holds the tabs and window buttons", (await evaluate(`document.querySelector('[role=tablist]').parentElement.contains(document.querySelector('[aria-label="Close"]'))`)))
 
+  // A container session, against a stand-in socket that behaves like a shell with a prompt
+  api["/api/v1/challenges/1"].connection_info = "websocat wss://x/pwn/ret2win"
+  await evaluate(`window.WebSocket = class {
+    constructor() { setTimeout(() => { this.onopen(); this.say("$ ") }) }
+    say(data) { this.onmessage({ data }) }
+    send(bytes) { setTimeout(() => this.say((new TextDecoder().decode(bytes) === "ls\\n" ? "chall\\n" : "") + "$ ")) }
+    close() { this.onclose({ code: 1000 }) }
+  }`)
+  await clear()
+  await run("challenge ret2win -c")
+  for (const word of ["ls", "", ""]) {
+    if (word) await type(word)
+    await key("Enter", 13)
+    await sleep(200)
+  }
+  const session = await evaluate(`document.querySelector('[role=tabpanel]:not(.hidden) section').innerText`)
+  const shown = session.slice(session.indexOf("disconnects.")).split("\n").slice(1).map((l) => l.trim()).filter(Boolean)
+  expect(`a shell prompt is not repeated ${JSON.stringify(shown)}`, JSON.stringify(shown) === '["$ ls","chall","$","$","$"]')
+  await evaluate(`document.querySelector("input").dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true }))`)
+  await sleep(200)
+
   expect(`no uncaught exceptions ${exceptions.join(" | ").slice(0, 300)}`, exceptions.length === 0)
 } finally {
   await page.close()
