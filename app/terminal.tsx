@@ -1,7 +1,7 @@
 import type React from "react"
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { runCli, type CliContext, COMMANDS } from "@/lib/cli"
+import { runCli, type CliContext, COMMANDS, commandFlags } from "@/lib/cli"
 import { createCtfd, type Account, type ChallengeDetail } from "@/lib/ctfd"
 import { buildFs } from "@/lib/fs"
 import { renderLine } from "@/lib/render"
@@ -785,6 +785,8 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
     if (position === 0) {
       // Commands first, then challenge IDs once something has been typed
       cands = [...getCommandCandidates(word), ...(word ? getChallengeCandidates(word) : [])]
+    } else if (word.startsWith("-")) {
+      cands = commandFlags(cmd).filter((f) => f.startsWith(word))
     } else if (["ls", "cd", "cat", "open"].includes(cmd)) {
       cands = getPathCandidates(word)
     } else if (cmd === "challenge") {

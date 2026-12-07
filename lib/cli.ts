@@ -480,6 +480,19 @@ function formatCommandList(ctx: CliContext): string {
   return lines.join('\n');
 }
 
+// Options Tab can complete, besides --help which every command takes.
+const FLAGS: Record<string, string[]> = {
+  cat: ['--refresh'],
+  challenge: ['-c', '-i', '-s', '--connect', '--hint', '--submit', '--unlock'],
+  challenges: ['-f', '--all', '--filter', '--json'],
+  leaderboard: ['--json'],
+  teams: ['--json'],
+};
+
+export function commandFlags(name: string): string[] {
+  return Object.hasOwn(commandMap, name) ? [...(FLAGS[name] ?? []), '--help'] : [];
+}
+
 // What each command accepts. cmd-ts cannot describe subcommands, so this is written out.
 const USAGE: Record<string, [string, string][]> = {
   date: [['date', 'Show current date and time']],
