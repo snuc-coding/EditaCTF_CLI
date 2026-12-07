@@ -77,11 +77,11 @@ class Upstream(socketserver.ThreadingTCPServer):
 class Harness:
     """A running relay service in a thread, with its own state directory."""
 
-    def __init__(self, upstreams, limits=None, env=None, state_dir=None):
+    def __init__(self, upstreams, limits=None, env=None, state_dir=None, retry=None):
         self.dir = state_dir or tempfile.mkdtemp(prefix="relay-test-")
         self.own_dir = state_dir is None
         cfg = {
-            "retry": {"min_delay": 0.3, "max_delay": 1, "max_age_hours": 1},
+            "retry": {"min_delay": 0.3, "max_delay": 1, "max_age_hours": 1, **(retry or {})},
             "relays": [
                 {"name": f"r{i}", "host": "127.0.0.1", "port": u.port, "security": "none", "limits": (limits or {}).get(i, {}),
                  **({"username": "u", "password": "p"} if u.mode == "auth" else {})}
@@ -165,7 +165,8 @@ class RelayTests(unittest.TestCase):
 
     def test_fails_over_and_leaves_a_broken_relay_alone(self):
         a, b = self.up("busy"), self.up()
-        h = self.harness([a, b])
+        # a cooldown far longer than the test, so a slow machine cannot outlast it
+        h = self.harness([a, b], retry={"min_delay": 60, "max_delay": 60})
         h.send()
         self.assertTrue(wait_for(lambda: b.inbox))
         first = a.connections
