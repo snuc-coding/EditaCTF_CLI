@@ -39,6 +39,16 @@ python3 tools/seed.py --url $SITE --token-file "$work/token" || exit 1
 python3 tools/seed.py --url $SITE --token-file "$work/token" | grep -c skipped | sed 's/^/second run skipped: /'
 sleep 2
 python3 tests/player.py --url $SITE; rc=$?
+# a jail with the default syscall filter must not be able to make namespaces
+printf 'FROM localhost/ctf-nsjail-base\nRUN sed -i %s /etc/nsjail.cfg\n' "'s|^exec_bin .*|exec_bin { path: \"/bin/sh\" }|'" > "$work/Probe"
+BUILDAH_FORMAT=docker podman build $POL -t localhost/ctf-probe -f "$work/Probe" "$work" > "$work/probe.log" 2>&1 || { tail -20 "$work/probe.log"; exit 1; }
+podman run -d --name $PROJECT-probe --read-only --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
+  --security-opt unmask=/sys/fs/cgroup -p 127.0.0.1:$((PORT + 1)):8080 localhost/ctf-probe > /dev/null
+sleep 2
+ns=$( (sleep 2; echo '/bin/busybox unshare -U /bin/busybox true && echo ns-$((1))made || echo ns-$((0))denied'; sleep 3) |
+  timeout 20 websocat --binary ws://127.0.0.1:$((PORT + 1)) 2>&1)
+podman rm -f $PROJECT-probe > /dev/null
+if echo "$ns" | grep -q ns-0denied; then echo "PASS jail cannot make a user namespace"; else echo "FAIL user namespace in jail: $ns"; rc=1; fi
 node tests/news_tabs.mjs $SITE "$work/token" || rc=1
 python3 tools/seed.py --url $SITE --token-file "$work/token" --remove
 [ $rc -ne 0 ] && compose logs 2>&1 | grep -iE "error|traceback" | tail -20

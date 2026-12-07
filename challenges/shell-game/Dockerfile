@@ -11,5 +11,6 @@ COPY flag.txt /jail/srv/flag.txt
 # only group 1001 reads the flag, and only ./chall gets that group
 RUN chgrp 1001 /jail/srv/chall /jail/srv/flag.txt \
  && chmod 2755 /jail/srv/chall && chmod 440 /jail/srv/flag.txt
-# players get a shell instead of the binary; setgid needs no_new_privs off
-RUN sed -i 's|^exec_bin .*|exec_bin { path: "/bin/sh" arg: "-i" }\ndisable_no_new_privs: true|' /etc/nsjail.cfg
+# players get a shell instead of the binary. setgid needs no_new_privs off, and nsjail
+# turns it on for any seccomp policy, so this challenge runs without the syscall filter
+RUN sed -i -e '/^seccomp_string:/d' -e 's|^exec_bin .*|exec_bin { path: "/bin/sh" arg: "-i" }\ndisable_no_new_privs: true|' /etc/nsjail.cfg
