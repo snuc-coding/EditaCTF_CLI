@@ -270,11 +270,14 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
     async (opts: { filter?: string; all?: boolean; json?: boolean }) => {
       // Fetched again each time, so that team mates' solves show up
       let current = challenges
+      let warning = ""
       try {
         current = await ctfd.listChallenges()
         setChallengeList(current)
-      } catch {
-        // fall back to what was loaded before
+      } catch (e) {
+        // show what was loaded before, but say why it is old
+        if (current.length === 0 || opts.json) return `challenges: ${errorText(e)}`
+        warning = `challenges: ${errorText(e)} Showing the last list loaded.\n\n`
       }
       if (current.length === 0) return "No challenges available."
 
@@ -315,7 +318,7 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
         : `\nTotal: ${list.length} challenge(s)`
       const solved = account?.team ? `, ${list.filter((c) => c.solved).length} solved by your team` : ""
 
-      return output + summary + solved
+      return warning + output + summary + solved
     },
     [challenges, account, setChallengeList],
   )
@@ -411,8 +414,8 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
       try {
         const txt = await fetchFileContent(node, opts?.refresh)
         return txt
-      } catch {
-        return `cat: ${target}: Failed to read file`
+      } catch (e) {
+        return `cat: ${target}: ${errorText(e)}`
       }
     },
     [fsRoot, resolvePath, fetchFileContent],

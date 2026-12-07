@@ -59,6 +59,12 @@ function formErrors(html: string): string[] {
     .filter(Boolean)
 }
 
+// Why CTFd turned a request away, when its HTML answer says more than the status does.
+function refusal(res: Response, text: string): string | undefined {
+  if (res.url?.includes("/reset_password")) return "you must change your password first: open /login in your browser"
+  return /(?:You have|Your team has) been banned[^<"]*/.exec(text)?.[0]
+}
+
 function tagged(tags: string[], prefix: string): string | undefined {
   return tags.find((t) => t.startsWith(prefix))?.slice(prefix.length)
 }
@@ -71,7 +77,11 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
     // CTFd answers 403 instead of redirecting to /login only for JSON requests.
     const headers = { Accept: "application/json", "Content-Type": "application/json", ...(init.headers as object) }
     const res = await doFetch(`${base}/api/v1${path}`, { credentials: "same-origin", ...init, headers })
-    const body = await res.json().catch(() => null)
+    const text = await res.text()
+    let body: any = null
+    try {
+      body = JSON.parse(text)
+    } catch {} // an HTML page
     if (!res.ok || !body || body.success === false) {
       const fallback =
         res.status === 403 || res.status === 401
@@ -83,7 +93,7 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
       const detail = Object.values(body?.errors ?? {})
         .flat()
         .join(" ")
-      throw new CtfdError(res.status, detail || fallback)
+      throw new CtfdError(res.status, refusal(res, text) ?? (detail || fallback))
     }
     return body
   }
@@ -211,18 +221,35 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
     return name || null
   }
 
-  const register = (name: string, email: string, password: string) =>
-    submitForm("/register", { name, email, password })
-
-  const login = (nameOrEmail: string, password: string) => submitForm("/login", { name: nameOrEmail, password })
-
-  async function logout(): Promise<void> {
-    await doFetch(`${base}/logout`, { credentials: "same-origin", redirect: "manual" })
+  // The forms redirect on success, but CTFd also redirects or accepts and then refuses: a
+  // banned user or team, a password it wants changed, a lost session, an unconfirmed
+  // email. So each change is confirmed by asking CTFd who we are now.
+  async function register(name: string, email: string, password: string): Promise<void> {
+    await submitForm("/register", { name, email, password })
+    await request("/users/me")
   }
 
-  const createTeam = (name: string, password: string) => submitForm("/teams/new", { name, password })
+  async function login(nameOrEmail: string, password: string): Promise<void> {
+    await submitForm("/login", { name: nameOrEmail, password })
+    await request("/users/me")
+  }
 
-  const joinTeam = (name: string, password: string) => submitForm("/teams/join", { name, password })
+  async function submitTeamForm(path: string, name: string, password: string): Promise<void> {
+    await submitForm(path, { name, password })
+    const { data } = await request("/users/me")
+    if (!data.team_id) throw new CtfdError(403, "CTFd did not add you to the team. Is your email confirmed? See /confirm")
+  }
+
+  async function logout(): Promise<void> {
+    const res = await doFetch(`${base}/logout`, { credentials: "same-origin", redirect: "manual" })
+    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) return
+    const reason = refusal(res, await res.text()) ?? `HTTP ${res.status}`
+    throw new CtfdError(res.status, `CTFd did not log you out: ${reason}`)
+  }
+
+  const createTeam = (name: string, password: string) => submitTeamForm("/teams/new", name, password)
+
+  const joinTeam = (name: string, password: string) => submitTeamForm("/teams/join", name, password)
 
   // null means logged out.
   async function me(): Promise<User | null> {
@@ -273,9 +300,14 @@ export function createCtfd(options: { base?: string; fetch?: FetchLike } = {}) {
       headers: { Accept: "application/json", "Content-Type": "application/json", "CSRF-Token": await nonce() },
       body: JSON.stringify({ challenge_id: ctfdId, submission: flag }),
     })
-    const body: any = await res.json().catch(() => null)
+    const text = await res.text()
+    let body: any = null
+    try {
+      body = JSON.parse(text)
+    } catch {}
     if (typeof body?.data?.status !== "string") {
-      throw new CtfdError(res.status, res.status === 403 ? "not allowed. Join a team first." : `submission failed (HTTP ${res.status})`)
+      const fallback = res.status === 403 ? "not allowed. Join a team first." : `submission failed (HTTP ${res.status})`
+      throw new CtfdError(res.status, refusal(res, text) ?? fallback)
     }
     return { status: body.data.status, message: String(body.data.message ?? "") }
   }

@@ -8,7 +8,7 @@
     "dev": "node scripts/build.mjs --serve",
     "typecheck": "tsc --noEmit",
     "lint": "bash tools/lint.sh",
-    "test": "node tests/tokenize.ts",
+    "test": "node tests/tokenize.ts && node tests/ctfd_login.ts",
     "test:ui": "node tests/ui_smoke.mjs out"
   },
   "dependencies": {
