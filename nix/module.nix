@@ -46,6 +46,18 @@
 #
 # and is reachable at wss://<host>/pwn/ret2win.
 #
+# Recommended: run the challenges as their own user,
+#
+#   custom.ctf.challengeUser.enable = true;
+#
+# Players run code in these containers. By default they are rootless podman containers of
+# the same user as the platform, so an escape would control CTFd, its database and its
+# secrets. With this option they, and a small nginx that serves /pwn/, belong to a second
+# user with its own podman, and none of those. It is not a VM: the kernel is still shared,
+# and the second user can still use the host's network.
+#
+# Logs: sudo -u editactf-chal podman logs editactf-chal_chal-ret2win_1
+#
 # Mail (CTFd's verification and password-reset emails) goes through infra/smtp-relay,
 # which fails over between upstream relays and tracks their sending limits. Passwords
 # stay out of the nix store: each relay names a variable in environmentFile.
@@ -78,6 +90,12 @@
   user = "editactf";
   uid = 2800; # fixed so the unit can name the user manager and runtime directory
   home = "/var/lib/${user}";
+
+  split = cfg.challengeUser.enable && cfg.challenges != {};
+  chalUser = "${user}-chal";
+  chalUid = 2801;
+  chalHome = "/var/lib/${chalUser}";
+  gatewayPort = 18082; # the challenge gateway, bound locally only
 
   package = pkgs.callPackage "${cfg.src}/nix/package.nix" {};
 
@@ -188,20 +206,67 @@
       "podman-compose -p ${user}"
       "-f ${package}/infra/compose.yml"
     ]
-    ++ lib.optional (cfg.challenges != {}) "-f ${home}/challenges.json"
+    ++ lib.optional (cfg.challenges != {} && !split) "-f ${home}/challenges.json"
     ++ lib.optional mail.enable "-f ${home}/mail.json");
 
-  # in setup mode the stack also answers to the names a forwarded port is reached by
-  stackHosts = [siteHost] ++ lib.optionals cfg.setup.enable ["localhost" "127.0.0.1"];
+  chalCompose = lib.concatStringsSep " " [
+    "podman-compose -p ${chalUser}"
+    "-f ${package}/infra/compose.challenges.yml"
+    "-f ${chalHome}/challenges.json"
+  ];
 
-  start = pkgs.writeShellScript "editactf-start" ''
-    set -eu
+  buildChallenges = ''
     podman build --build-arg WEBSOCAT_ARCH=${pkgs.stdenv.hostPlatform.uname.processor} \
       -t ctf-nsjail-base ${package}/infra/nsjail-base
     ${lib.concatStrings (lib.mapAttrsToList (slug: source: ''
         podman build -t localhost/chal-${slug} ${source}
       '')
       cfg.challenges)}
+  '';
+
+  # a rootless podman user: subordinate ids, and a user manager that runs without a login
+  podmanUser = id: dir: {
+    isSystemUser = true;
+    uid = id;
+    home = dir;
+    createHome = true;
+    autoSubUidGidRange = true;
+    linger = true;
+    shell = pkgs.bashInteractive;
+  };
+
+  podmanService = name: id: dir: {
+    wantedBy = ["multi-user.target"];
+    requires = ["user@${toString id}.service"];
+    after = ["user@${toString id}.service" "network-online.target"];
+    wants = ["network-online.target"];
+    # newuidmap and newgidmap are setuid wrappers
+    path = ["/run/wrappers" config.virtualisation.podman.package pkgs.podman-compose pkgs.coreutils];
+    environment = {
+      HOME = dir;
+      XDG_RUNTIME_DIR = "/run/user/${toString id}";
+      DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/${toString id}/bus";
+      TRUSTED_PROXIES = "${trustedProxies}";
+    };
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      User = name;
+      Group = name;
+      WorkingDirectory = dir;
+      # the first start pulls images and compiles nsjail
+      TimeoutStartSec = "30min";
+      Restart = "on-failure";
+      RestartSec = "30s";
+    };
+  };
+
+  # in setup mode the stack also answers to the names a forwarded port is reached by
+  stackHosts = [siteHost] ++ lib.optionals cfg.setup.enable ["localhost" "127.0.0.1"];
+
+  start = pkgs.writeShellScript "editactf-start" ''
+    set -eu
+    ${lib.optionalString (!split) buildChallenges}
     ${lib.optionalString mail.enable ''
       podman build -t localhost/smtp-relay ${package}/infra/smtp-relay
       install -m 600 ${mailFile} ${home}/mail.json
@@ -213,6 +278,17 @@
 
   stop = pkgs.writeShellScript "editactf-stop" ''
     ${compose} down
+  '';
+
+  chalStart = pkgs.writeShellScript "editactf-chal-start" ''
+    set -eu
+    ${buildChallenges}
+    install -m 600 ${challengeFile} ${chalHome}/challenges.json
+    ${chalCompose} up -d
+  '';
+
+  chalStop = pkgs.writeShellScript "editactf-chal-stop" ''
+    ${chalCompose} down
   '';
 in {
   options.custom.ctf = {
@@ -232,6 +308,7 @@ in {
       default = {};
       description = "Container challenges: slug to build directory";
     };
+    challengeUser.enable = lib.mkEnableOption "running container challenges as their own user, apart from the platform and its secrets (recommended)";
     environmentFile = lib.mkOption {
       type = lib.types.str;
       description = "File with DB_PASSWORD=... and SECRET_KEY=..., read by systemd as root";
@@ -336,51 +413,36 @@ in {
 
     virtualisation.podman.enable = true;
 
-    users.groups.${user}.gid = uid;
-    users.users.${user} = {
-      isSystemUser = true;
-      inherit uid home;
-      group = user;
-      createHome = true;
-      # rootless podman: subordinate ids, and a user manager that runs without a login
-      autoSubUidGidRange = true;
-      linger = true;
-      shell = pkgs.bashInteractive;
-    };
+    users.groups =
+      {${user}.gid = uid;}
+      // lib.optionalAttrs split {${chalUser}.gid = chalUid;};
+    users.users =
+      {${user} = podmanUser uid home // {group = user;};}
+      // lib.optionalAttrs split {${chalUser} = podmanUser chalUid chalHome // {group = chalUser;};};
 
-    systemd.services.editactf = {
+    systemd.services.editactf = lib.recursiveUpdate (podmanService user uid home) {
       description = "EditaCTF stack (rootless podman)";
-      wantedBy = ["multi-user.target"];
-      requires = ["user@${toString uid}.service"];
-      after = ["user@${toString uid}.service" "network-online.target"];
-      wants = ["network-online.target"];
-      # newuidmap and newgidmap are setuid wrappers
-      path = ["/run/wrappers" config.virtualisation.podman.package pkgs.podman-compose pkgs.coreutils];
       environment = {
-        HOME = home;
-        XDG_RUNTIME_DIR = "/run/user/${toString uid}";
-        DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/${toString uid}/bus";
         SITE_HOST = lib.concatStringsSep " " stackHosts;
         HTTP_BIND = "127.0.0.1:${toString port}";
         SITE_DIR = "${package}/site";
-        TRUSTED_PROXIES = "${trustedProxies}";
       };
       serviceConfig = {
-        Type = "oneshot";
-        RemainAfterExit = true;
-        User = user;
-        Group = user;
-        WorkingDirectory = home;
         # read by systemd as root, so the secret needn't be readable by the user
         EnvironmentFile = cfg.environmentFile;
         ExecStart = start;
         ExecStop = stop;
-        # the first start pulls images and compiles nsjail
-        TimeoutStartSec = "30min";
-        Restart = "on-failure";
-        RestartSec = "30s";
       };
     };
+
+    systemd.services.editactf-chal = lib.mkIf split (lib.recursiveUpdate (podmanService chalUser chalUid chalHome) {
+      description = "EditaCTF challenges (rootless podman, own user)";
+      environment.GATEWAY_BIND = "127.0.0.1:${toString gatewayPort}";
+      serviceConfig = {
+        ExecStart = chalStart;
+        ExecStop = chalStop;
+      };
+    });
 
     security.acme = {
       acceptTerms = true;
@@ -413,9 +475,13 @@ in {
               proxy_buffering off;
             '';
           };
-          # challenge websockets; the stack's nginx isolates them from the site
+          # challenge websockets; the nginx behind this isolates them from the site
           "^~ /pwn/" = {
-            proxyPass = "http://127.0.0.1:${toString port}";
+            proxyPass = "http://127.0.0.1:${toString (
+              if split
+              then gatewayPort
+              else port
+            )}";
             proxyWebsockets = true;
             extraConfig = ''
               ${forwardAddress}

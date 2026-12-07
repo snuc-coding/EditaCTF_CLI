@@ -16,6 +16,25 @@ limit_conn_zone "$remote_addr$uri" zone=perip:10m;
 
 resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;   # container DNS (Docker or Podman)
 
+# Challenge containers can reach this server over their network. They are refused,
+# whatever the trusted ranges say, so an escaped one cannot choose its own address.
+# $realip_remote_addr is the real peer, before any header is believed.
+geo $realip_remote_addr $from_challenge {
+    default 0;
+    ${CHALLENGE_SUBNET} 1;
+    ${CHALLENGE_GATEWAY} 0;   # not a container: Docker's published port arrives from here
+}
+# Rootless Podman's published port instead arrives from this server's own address on
+# that network, which no container can have.
+map "$realip_remote_addr/$server_addr" $from_self {
+    default 0;
+    "~^([^/]+)/\1$" 1;
+}
+map "$from_challenge$from_self" $refuse {
+    default 0;
+    "10" 1;
+}
+
 server {
     listen 80 default_server;
     return 444;
@@ -24,6 +43,7 @@ server {
 server {
     listen 80;
     server_name ${SITE_HOST};
+    if ($refuse) { return 444; }
     root /srv/site;
     client_max_body_size 100m;   # challenge file uploads in the CTFd admin panel
 
@@ -33,23 +53,7 @@ server {
     location = /rules.txt   { try_files $uri =404; }
     location = /favicon.ico { try_files $uri =404; }
 
-    # Challenge containers share the site's origin but are not trusted with it:
-    # websockets only, no cookies in either direction, and nothing a browser would run.
-    location ~ "^/pwn/(?<slug>[a-z0-9-]+)$" {
-        if ($http_upgrade != "websocket") { return 426; }
-        limit_conn perip 5;
-        set $upstream chal-$slug:8080;
-        proxy_pass http://$upstream;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Cookie "";
-        proxy_set_header Authorization "";
-        proxy_hide_header Set-Cookie;
-        add_header Content-Security-Policy "default-src 'none'; sandbox" always;
-        proxy_read_timeout 360s;
-    }
-    location /pwn/ { return 404; }
+    include /etc/nginx/pwn.conf;
 
     location / {
         # "/" is the terminal, so CTFd's own home page lives at /ctfd

@@ -6,7 +6,7 @@
 # shellcheck disable=SC2319
 set -u
 POL=${POL:+--signature-policy $POL}
-PORT=18081
+PORT=${PORT:-18081}
 PROJECT=ctfe2e
 SITE=http://127.0.0.1:$PORT
 work=$(mktemp -d)
@@ -52,13 +52,17 @@ curl -s $SITE/oct-22/chall -o /dev/null -w '%{http_code}' | grep -qv '^200$'; ch
 [ "$(code -H 'Host: unknown.invalid' http://127.0.0.1:$PORT/)" = 000 ]; check "unknown hostnames are dropped" $?
 ! podman exec ${PROJECT}_chal-ret2win_1 /jail/bin/busybox nc -w 3 ctfd 8000 </dev/null >/dev/null 2>&1; check "challenge containers cannot reach CTFd" $?
 ! podman exec ${PROJECT}_chal-ret2win_1 /jail/bin/busybox nc -w 3 db 3306 </dev/null >/dev/null 2>&1; check "challenge containers cannot reach the database" $?
+inchal() { podman exec ${PROJECT}_chal-ret2win_1 /jail/bin/busybox "$@"; }
+! inchal nc -w 3 1.1.1.1 443 </dev/null >/dev/null 2>&1; check "challenge containers have no route out" $?
+inchal nc -w 3 nginx 80 </dev/null >/dev/null 2>&1; check "challenge containers do reach nginx (so the next check means something)" $?
+! inchal wget -q -T 3 -O /dev/null --header 'Host: 127.0.0.1' http://nginx/login >/dev/null 2>&1; check "nginx refuses the site to challenge containers" $?
 
 echo "--- terminal UI in Chromium"
 sleep 6
 node tests/ui_e2e.mjs $SITE/; check "UI end to end" $?
 
 echo "--- challenge through the websocket route"
-bash tests/route.sh | tee "$work/route.log"
+PORT=$PORT bash tests/route.sh | tee "$work/route.log"
 grep -q "solve via nginx: exit 0" "$work/route.log"; check "exploit solves through nginx" $?
 grep -q "got prompt: 5" "$work/route.log"; check "per-address connection limit" $?
 grep -q "nosuchchal -> 502" "$work/route.log"; check "unknown slug" $?

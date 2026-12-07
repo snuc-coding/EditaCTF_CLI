@@ -1,0 +1,12 @@
+# The challenge gateway's nginx (compose.challenges.yml): /pwn/<slug> and nothing else.
+include /etc/nginx/trusted-proxies.conf;
+
+limit_conn_zone "$remote_addr$uri" zone=perip:10m;
+
+resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;   # container DNS (Docker or Podman)
+
+server {
+    listen 80 default_server;
+    include /etc/nginx/pwn.conf;
+    location / { return 404; }
+}

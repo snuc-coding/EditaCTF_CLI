@@ -77,6 +77,7 @@ custom.ctf = {
     cloudflareTokenFile = "/run/secrets/cloudflare-dns-token";   # bare API token
   };
   challenges.ret2win = "${inputs.editactf}/challenges/ret2win";   # reachable at /pwn/ret2win
+  challengeUser.enable = true;   # recommended, see below
 };
 ```
 
@@ -111,6 +112,29 @@ ssh -L 18081:127.0.0.1:18081 <host>     # then open http://localhost:18081/setup
 ```
 
 Finish the form (choose teams mode), then turn the option off again.
+
+## Challenge isolation
+
+Players run code in the container challenges. Each connection gets an nsjail jail, and the
+containers' network has no route out.
+
+Jails have a syscall filter by default (`infra/nsjail-base/nsjail.cfg`). **A challenge that
+involves privilege escalation (a setuid or setgid binary) must disable it**, because nsjail
+sets `no_new_privs` whenever a filter is loaded. In that challenge's Dockerfile:
+
+```dockerfile
+RUN sed -i '/^seccomp_string:/d' /etc/nsjail.cfg
+```
+
+Players of such a challenge can reach much more of the kernel (they can create user
+namespaces), so disable it only where needed. `challenges/shell-game` is an example.
+
+**Recommended:** run them as a different user from the platform, so that escaping one does
+not reach CTFd, its database or its secrets. On NixOS set
+`custom.ctf.challengeUser.enable = true`. Elsewhere, run `infra/compose.challenges.yml`
+plus your challenge services as a second rootless Podman user, and point the front proxy's
+`/pwn/` at its port (`127.0.0.1:18082`). The kernel is still shared; use a separate machine
+if that matters.
 
 ## Challenges
 

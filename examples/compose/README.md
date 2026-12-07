@@ -62,6 +62,12 @@ players reach it at `wss://<host>/pwn/<slug>`.
   `Read-only file system` or a mount error, the host is on cgroup v1 or forbids the
   remount; check `docker logs`. `privileged: true` would work around it but removes the
   container's isolation, so prefer fixing the host.
+- **Challenge isolation.** The challenge network is internal (no route out), but with
+  rootful or single-user Docker an escaped challenge reaches the whole stack. For a real
+  event, run challenges on a separate machine or under a separate rootless daemon, using
+  `infra/compose.challenges.yml`, and point the front proxy's `/pwn/` there. If
+  `10.213.37.0/24` is taken, set `CHALLENGE_SUBNET` and
+  `CHALLENGE_GATEWAY` (its first address) in `infra/.env`.
 - **Player addresses.** Rate limits are per address, taken from Caddy. Docker Desktop
   (macOS, Windows) hides the real address behind its VM, so everyone shares one limit
   there: fine for trying it out, not for an event.

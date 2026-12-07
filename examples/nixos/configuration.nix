@@ -74,5 +74,8 @@
     # Container challenges: slug -> directory with a Dockerfile FROM localhost/ctf-nsjail-base.
     # Reachable at wss://<host>/pwn/<slug>.
     challenges.ret2win = "${inputs.editactf}/challenges/ret2win";
+    # Recommended: challenges run as their own user, so escaping one does not reach CTFd,
+    # its database or the secrets above.
+    challengeUser.enable = true;
   };
 }

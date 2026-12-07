@@ -1,0 +1,23 @@
+# Challenge containers apart from the platform, to be run by a different user (the NixOS
+# module's challengeUser does this), so that escaping a challenge does not reach CTFd,
+# its database or its secrets. A small nginx of their own serves /pwn/<slug>; point the
+# front proxy's /pwn/ at it. Add one chal-<slug> service per challenge in a further file,
+# as in compose.example.yml.
+services:
+  gateway:
+    image: docker.io/library/nginx:stable-alpine
+    restart: unless-stopped
+    environment:
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+    volumes:
+      - ./gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./pwn.conf:/etc/nginx/pwn.conf:ro
+      - ${TRUSTED_PROXIES:-./trusted-proxies.conf}:/etc/nginx/trusted-proxies.conf:ro
+    ports:
+      - "${GATEWAY_BIND:-127.0.0.1:18082}:80"
+    networks: [front, challenges]
+
+networks:
+  front: {}
+  challenges:
+    internal: true   # no route out: not the internet, not a cloud metadata service

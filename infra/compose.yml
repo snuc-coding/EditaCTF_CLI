@@ -12,8 +12,11 @@ services:
     environment:
       NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
       SITE_HOST: ${SITE_HOST:?set SITE_HOST in infra/.env}
+      CHALLENGE_SUBNET: ${CHALLENGE_SUBNET:-10.213.37.0/24}
+      CHALLENGE_GATEWAY: ${CHALLENGE_GATEWAY:-10.213.37.1}
     volumes:
       - ./nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./pwn.conf:/etc/nginx/pwn.conf:ro
       - ${TRUSTED_PROXIES:-./trusted-proxies.conf}:/etc/nginx/trusted-proxies.conf:ro
       - ${SITE_DIR:-../out}:/srv/site:ro
     ports:
@@ -59,7 +62,12 @@ services:
 
 networks:
   front: {}
-  challenges: {}
+  challenges:
+    internal: true   # no route out: not the internet, not a cloud metadata service
+    ipam:
+      config:
+        - subnet: ${CHALLENGE_SUBNET:-10.213.37.0/24}   # nginx refuses the site to this range
+          gateway: ${CHALLENGE_GATEWAY:-10.213.37.1}   # exempt in nginx: not a container
   data:
     internal: true
 

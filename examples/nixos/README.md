@@ -40,6 +40,12 @@ Set `custom.ctf.setup.enable = true` for the first run: the public site returns 
 CTFd's `/setup` is reachable only through a forwarded port, so a stranger cannot claim
 admin. Finish it, choose teams mode, then set it back to `false` and redeploy.
 
+## Challenge isolation
+
+`configuration.nix` sets `custom.ctf.challengeUser.enable`, which is recommended: players
+run code in the challenge containers, and this keeps them under a different user from CTFd,
+its database and the secrets.
+
 ## Updating
 
 ```sh
