@@ -8,7 +8,7 @@ podman run --rm -v "$PWD/challenges:/c" docker.io/library/debian:bookworm-slim s
   apt-get install -qq -y --no-install-recommends gcc-x86-64-linux-gnu libc6-dev-amd64-cross >/dev/null 2>&1 ||
     apt-get install -qq -y --no-install-recommends gcc libc6-dev >/dev/null
   cc=$(command -v x86_64-linux-gnu-gcc || command -v gcc)
-  for c in ret2win gatekeeper; do
+  for c in ret2win gatekeeper shell-game; do
     mkdir -p /c/$c/dist
     $cc -static -O0 -fno-stack-protector -no-pie -o /c/$c/dist/chall /c/$c/chall.c
   done

@@ -1,0 +1,13 @@
+{
+  "name": "Shell Game",
+  "category": "misc",
+  "value": 100,
+  "difficulty": "easy",
+  "description": "You get a shell. The flag is right there, but only ./chall may read it.",
+  "hint": "./chall wants magic words. Look for them in the copy you can download.",
+  "flag": "editaCTF{dummy_shell_we_play_a_game}",
+  "files": [
+    "dist/chall"
+  ],
+  "container": true
+}

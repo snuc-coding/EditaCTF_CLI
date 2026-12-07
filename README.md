@@ -162,7 +162,7 @@ git checkout main -- public/oct-22
 
 ## Dummy challenges
 
-`challenges/*` holds five throwaway challenges for testing a deployment. Their flags are
+`challenges/*` holds six throwaway challenges for testing a deployment. Their flags are
 public, so remove them before a real event.
 
 | Slug | Kind |
@@ -172,6 +172,7 @@ public, so remove them before a real event.
 | `password-check` | reversing, download |
 | `gatekeeper` | pwn, container: overflow into a variable |
 | `ret2win` | pwn, container: overwrite the return address |
+| `shell-game` | misc, container: a shell, where only the target may read the flag |
 
 ```sh
 tools/build-challenges.sh     # only after changing a .c file; commit the dist/ output
