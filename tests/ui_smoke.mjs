@@ -307,7 +307,7 @@ try {
   await evaluate(`window.WebSocket = class {
     constructor() { setTimeout(() => { this.onopen(); this.say("$ ") }) }
     say(data) { this.onmessage({ data }) }
-    send(bytes) { setTimeout(() => this.say((new TextDecoder().decode(bytes) === "ls\\n" ? "chall\\n" : "") + "$ ")) }
+    send(bytes) { (window.sent ??= []).push([...bytes]); setTimeout(() => this.say((new TextDecoder().decode(bytes) === "ls\\n" ? "chall\\n" : "") + "$ ")) }
     close() { this.onclose({ code: 1000 }) }
   }`)
   await clear()
@@ -318,8 +318,22 @@ try {
     await sleep(200)
   }
   const session = await evaluate(`document.querySelector('[role=tabpanel]:not(.hidden) section').innerText`)
-  const shown = session.slice(session.indexOf("disconnects.")).split("\n").slice(1).map((l) => l.trim()).filter(Boolean)
+  const shown = session.slice(session.indexOf("disconnects.")).split("\n").slice(1).map((l) => l.trim()).filter((l) => l && l !== "Send bytes")
   expect(`a shell prompt is not repeated ${JSON.stringify(shown)}`, JSON.stringify(shown) === '["$ ls","chall","$","$","$"]')
+  const sent = () => evaluate(`JSON.stringify(window.sent.splice(0))`)
+  await sent()
+  await type("A\\x00\\xff")
+  await evaluate(`document.querySelector("input").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }))`)
+  await sleep(200)
+  expect("Shift-Enter sends raw bytes without a newline", (await sent()) === "[[65,0,255]]")
+  await type("\\x42")
+  await press("Send bytes")
+  await sleep(200)
+  expect("the button sends them too", (await sent()) === "[[66]]")
+  await type("\\q")
+  await press("Send bytes")
+  await sleep(200)
+  expect("a bad escape sends nothing and keeps the input", (await sent()) === "[]" && (await evaluate(`document.querySelector("input").value`)) === "\\q")
   await evaluate(`document.querySelector("input").dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true }))`)
   await sleep(200)
 
