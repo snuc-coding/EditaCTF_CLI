@@ -34,10 +34,13 @@ services:
       LOG_FOLDER: /var/log/CTFd
       REVERSE_PROXY: "true"
       WORKERS: "4"
+      # CTFd's per-address limits; "on" if nothing in front of the site limits requests
+      CTFD_IP_RATE_LIMITS: ${CTFD_IP_RATE_LIMITS:-off}
     volumes:
       - ctfd-uploads:/var/uploads
       - ctfd-logs:/var/log/CTFd
       - ./ctfd-pwnauth:/opt/CTFd/CTFd/plugins/pwnauth:ro   # who is on /pwn/
+      - ./ctfd-ratelimit:/opt/CTFd/CTFd/plugins/ratelimit:ro
     networks: [front, data]
     depends_on: [db, redis]
 

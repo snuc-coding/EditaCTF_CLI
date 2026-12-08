@@ -28,6 +28,10 @@ x-challenge: &challenge
   networks: [challenges]
 
 services:
+  ctfd:
+    environment:
+      CTFD_IP_RATE_LIMITS: "on"   # Caddy limits nothing, so keep CTFd's
+
   caddy:
     image: docker.io/library/caddy:2-alpine
     restart: unless-stopped

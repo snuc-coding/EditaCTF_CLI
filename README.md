@@ -45,7 +45,11 @@ podman-compose -f infra/compose.yml -f infra/compose.example.yml up -d --build  
 nginx listens on `127.0.0.1:18081` over plain HTTP and expects TLS to end in front of it.
 
 - **Finish CTFd's `/setup` before exposing the site**, or the first visitor becomes admin.
-- **Client addresses.** CTFd's rate limits are per address. Only peers listed in
+- **Rate limits.** CTFd's per-address limits (login, registration, password reset) are off,
+  so players behind one address do not block each other. Limit those paths in front of the
+  site (for example a Cloudflare rate limiting rule) and keep the origin reachable only
+  through it, or set `CTFD_IP_RATE_LIMITS=on` in `infra/.env`.
+- **Client addresses.** CTFd's logs and limits use the player's address. Only peers listed in
   `infra/trusted-proxies.conf` (Cloudflare by default) may set it. Behind a proxy on the
   same host, Podman shows every request as coming from the container network, so all
   players would share one limit. Point `TRUSTED_PROXIES` at a file such as

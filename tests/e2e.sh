@@ -20,6 +20,7 @@ DB_PASSWORD=$(rand)
 SECRET_KEY=$(rand)
 HTTP_BIND=127.0.0.1:$PORT
 TRUSTED_PROXIES=$work/trusted.conf
+CTFD_IP_RATE_LIMITS=on
 E
 compose() { podman-compose -p $PROJECT --env-file "$work/env" -f infra/compose.yml -f infra/compose.example.yml "$@"; }
 fails=0
