@@ -247,6 +247,10 @@
       XDG_RUNTIME_DIR = "/run/user/${toString id}";
       DBUS_SESSION_BUS_ADDRESS = "unix:path=/run/user/${toString id}/bus";
       TRUSTED_PROXIES = "${trustedProxies}";
+      CTFD_IP_RATE_LIMITS =
+        if cfg.cloudflareOnly
+        then "off"
+        else "on";
     };
     serviceConfig = {
       Type = "oneshot";
@@ -307,6 +311,11 @@ in {
       type = lib.types.attrsOf lib.types.path;
       default = {};
       description = "Container challenges: slug to build directory";
+    };
+    cloudflareOnly = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Answer only connections from Cloudflare, and leave per-address rate limits to it. Turn off if the DNS record is not proxied.";
     };
     challengeUser.enable = lib.mkEnableOption "running container challenges as their own user, apart from the platform and its secrets (recommended)";
     environmentFile = lib.mkOption {
@@ -455,11 +464,23 @@ in {
       };
     };
 
+    # $realip_remote_addr is the real peer: $remote_addr (so allow and deny too) is
+    # already the player's address by the time access is checked.
+    services.nginx.appendHttpConfig = lib.mkIf cfg.cloudflareOnly ''
+      geo $realip_remote_addr $editactf_from_cloudflare {
+        default 0;
+        127.0.0.0/8 1;
+        ::1 1;
+        ${lib.concatMapStrings (range: "${range} 1;\n") cloudflareRanges}
+      }
+    '';
+
     services.nginx.virtualHosts.${siteHost} = {
       useACMEHost = siteHost;
       forceSSL = true;
       extraConfig = ''
         ${clientAddress}
+        ${lib.optionalString cfg.cloudflareOnly "if ($editactf_from_cloudflare = 0) { return 444; }"}
         # challenge file uploads from the CTFd admin panel
         client_max_body_size 100m;
       '';

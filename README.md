@@ -104,6 +104,9 @@ custom.ctf.mail = {
 
 See `infra/smtp-relay/README.md` for what it does and how to check its status.
 
+The site answers only Cloudflare, so its DNS record must be proxied; otherwise set
+`custom.ctf.cloudflareOnly = false`, which also turns CTFd's per-address limits back on.
+
 The host needs `services.nginx` enabled. After changing `pnpm-lock.yaml`, update the
 dependency hash in `nix/package.nix`.
 
