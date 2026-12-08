@@ -9,6 +9,5 @@
   "files": [
     "dist/chall"
   ],
-  "container": true,
-  "raw_bytes": true
+  "container": true
 }

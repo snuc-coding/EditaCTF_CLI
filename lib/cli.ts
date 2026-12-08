@@ -506,7 +506,7 @@ const USAGE: Record<string, [string, string][]> = {
     ['challenge <id>', 'Show a challenge'],
     ['challenge <id> -i [--unlock]', 'Show hints (--hint); --unlock spends points on locked ones'],
     ['challenge <id> -s <flag>', 'Submit a flag (--submit)'],
-    ['challenge <id> -c', 'Talk to its container in this terminal (--connect); Ctrl-C or Ctrl-D leaves'],
+    ['challenge <id> -c', 'Talk to its container in this terminal (--connect); Shift-Enter sends bytes, Ctrl-C leaves'],
   ],
   challenges: [
     ['challenges [--all]', 'List challenges'],

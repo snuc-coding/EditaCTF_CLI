@@ -8,7 +8,7 @@ import { renderLine } from "@/lib/render"
 import { useLocalStorage } from "@/lib/storage"
 import { applyTheme, DEFAULT_THEME, findTheme, THEMES } from "@/lib/theme"
 import { isSecretCommand, maskSecret, quoteArg, tokenize } from "@/lib/tokenize"
-import { openTunnel, splitLines, type Tunnel, tunnelSlug, tunnelUrl } from "@/lib/tunnel"
+import { openTunnel, parseBytes, splitLines, type Tunnel, tunnelSlug, tunnelUrl } from "@/lib/tunnel"
 import { table } from "table"
 import Banner from "@/app/banner"
 import { ClosedScreen, ExitDialog } from "@/app/exit"
@@ -455,7 +455,7 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
         const tunnel = openTunnel(tunnelUrl(slug, window.location), {
           open: () => {
             setChat({ tunnel, id: c.id })
-            print(`Connected to ${c.id}. Lines you type are sent to it; Ctrl-C or Ctrl-D disconnects.`)
+            print(`Connected to ${c.id}. Enter sends a line, Shift-Enter sends raw bytes (\\x41) with no newline; Ctrl-C or Ctrl-D disconnects.`)
           },
           text: (chunk) => {
             const split = splitLines(sessionRest.current, chunk)
@@ -481,16 +481,33 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
     [fetchDetail],
   )
 
+  // What was typed moves into the history, together with the prompt it answered
+  const echoSessionInput = () => {
+    setHistory((h) => [...h, { type: "input", text: `${sessionTail}${sessionInput}` }])
+    setSessionInput("")
+    setSessionTail("")
+    sessionRest.current = ""
+  }
+
+  const sendSessionBytes = () => {
+    if (!chat || !sessionInput) return
+    const bytes = parseBytes(sessionInput)
+    if (!bytes) {
+      // the input stays, to be corrected
+      setHistory((h) => [...h, { type: "system", text: "Not sent: use \\xNN, \\n, \\r, \\t, \\0 or \\\\ after a backslash." }])
+      return
+    }
+    echoSessionInput()
+    chat.tunnel.sendBytes(bytes)
+  }
+
   const handleSessionKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (!chat) return
     if (e.key === "Enter") {
       e.preventDefault()
-      const line = sessionInput
-      setSessionInput("")
-      setHistory((h) => [...h, { type: "input", text: `${sessionTail}${line}` }])
-      setSessionTail("")
-      sessionRest.current = ""
-      chat.tunnel.send(line)
+      if (e.shiftKey) return sendSessionBytes()
+      echoSessionInput()
+      chat.tunnel.send(sessionInput)
     } else if ((e.key === "c" || e.key === "d") && e.ctrlKey) {
       e.preventDefault()
       chat.tunnel.close()
@@ -982,9 +999,18 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
                     value={sessionInput}
                     onChange={(e) => setSessionInput(e.target.value)}
                     onKeyDown={handleSessionKeyDown}
-                    placeholder="Enter sends, Ctrl-C disconnects"
+                    placeholder="Enter sends a line, Shift-Enter sends bytes (\x41), Ctrl-C disconnects"
                     autoFocus
                   />
+                  <button
+                    type="button"
+                    className="shrink-0 border border-term-faint px-2 text-term-fg hover:text-term-bright"
+                    title="Send as raw bytes, without a newline (Shift-Enter)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={sendSessionBytes}
+                  >
+                    Send bytes
+                  </button>
                 </div>
               ) : secretPrompt ? (
                 <div className="flex items-center gap-2">

@@ -26,7 +26,21 @@ export function splitLines(pending: string, chunk: string): { lines: string[]; r
   return { lines: parts.slice(0, -1), rest: parts[parts.length - 1] }
 }
 
-export type Tunnel = { send(line: string): void; close(): void }
+// Input typed as bytes: \xNN, \n, \r, \t, \0 and \\ are decoded, other text is sent as
+// UTF-8, and nothing is appended. null for a backslash that starts none of these.
+export function parseBytes(input: string): Uint8Array | null {
+  const bytes: number[] = []
+  const named: Record<string, number> = { n: 10, r: 13, t: 9, "0": 0, "\\": 92 }
+  for (const [part, hex, name] of input.matchAll(/\\x([0-9a-fA-F]{2})|\\([nrt0\\])|\\|[^\\]+/g)) {
+    if (hex) bytes.push(parseInt(hex, 16))
+    else if (name) bytes.push(named[name])
+    else if (part === "\\") return null
+    else bytes.push(...new TextEncoder().encode(part))
+  }
+  return new Uint8Array(bytes)
+}
+
+export type Tunnel = { send(line: string): void; sendBytes(bytes: Uint8Array): void; close(): void }
 
 export function openTunnel(
   url: string,
@@ -52,8 +66,12 @@ export function openTunnel(
           ? "could not connect (you may be logged out or have too many sessions open, or the container is down)"
           : e.reason || `could not connect (code ${e.code})`,
     )
+  const sendBytes = (bytes: Uint8Array) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(bytes)
+  }
   return {
-    send: (line) => ws.readyState === WebSocket.OPEN && ws.send(new TextEncoder().encode(`${line}\n`)),
+    send: (line) => sendBytes(new TextEncoder().encode(`${line}\n`)),
+    sendBytes,
     close: () => ws.close(),
   }
 }

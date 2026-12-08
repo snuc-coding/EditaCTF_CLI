@@ -1,6 +1,6 @@
 // usage: node tests/tokenize.ts
 import assert from "node:assert/strict"
-import { sanitize, splitLines, tunnelSlug, tunnelUrl } from "../lib/tunnel.ts"
+import { parseBytes, sanitize, splitLines, tunnelSlug, tunnelUrl } from "../lib/tunnel.ts"
 import { isSecretCommand, maskSecret, quoteArg, tokenize } from "../lib/tokenize.ts"
 
 const words = (line: string) => tokenize(line).tokens.map((t) => t.value)
@@ -45,3 +45,6 @@ assert.equal(tunnelUrl("a", { protocol: "http:", host: "localhost:18081" }), "ws
 assert.equal(sanitize("\u001b[31mred\u001b[0m\u001b]0;title\u0007 ok\r\nx\u0000y\tz"), "red ok\nxy    z")
 assert.deepEqual(splitLines("par", "tial\nfull\nprompt: "), { lines: ["partial", "full"], rest: "prompt: " })
 assert.deepEqual(splitLines("", "abc"), { lines: [], rest: "abc" })
+assert.deepEqual([...parseBytes("A\\x00\\xfF\\n\\r\\t\\0\\\\é")!], [65, 0, 255, 10, 13, 9, 0, 92, 195, 169])
+assert.deepEqual([...parseBytes("\\\\x41")!], [92, 120, 52, 49])
+for (const bad of ["\\", "\\x4", "\\xgg", "\\q", "a\\"]) assert.equal(parseBytes(bad), null, bad)

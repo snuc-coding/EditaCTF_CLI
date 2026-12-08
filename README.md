@@ -181,8 +181,10 @@ access token, which players create at `/settings`. Each user may hold 5 connecti
 challenge.
 
 Players can also run `challenge <id> -c` to talk to the container from the terminal itself:
-each line they type is sent to it, and Ctrl-C or Ctrl-D disconnects. This is text only, so
-exploits that send raw bytes still need `websocat`. The command finds the container from the
+each line they type is sent to it, and Ctrl-C or Ctrl-D disconnects. Shift-Enter (or the
+"Send bytes" button) sends the input as raw bytes without a newline, with `\xNN`, `\n`,
+`\r`, `\t`, `\0` and `\\` escapes. Output is shown as text; scripted exploits still need
+`websocat`. The command finds the container from the
 `/pwn/<slug>` in `connection_info`.
 
 ### Old (pre-CTFd) challenge files
