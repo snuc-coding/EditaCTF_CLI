@@ -1,7 +1,7 @@
 # The challenge gateway's nginx (compose.challenges.yml): /pwn/<slug> and nothing else.
-include /etc/nginx/trusted-proxies.conf;
-
-limit_conn_zone "$remote_addr$uri" zone=perip:10m;
+# It cannot reach CTFd: the proxy in front authenticates and sends X-Ctf-User, so only
+# that proxy may reach this port.
+limit_conn_zone "$http_x_ctf_user$uri" zone=peruser:10m;
 
 resolver ${NGINX_LOCAL_RESOLVERS} valid=10s;   # container DNS (Docker or Podman)
 

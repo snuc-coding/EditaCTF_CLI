@@ -467,29 +467,48 @@ in {
         if cfg.setup.enable
         # nothing is proxied: whoever completes /setup becomes admin
         then {"/".return = "503";}
-        else {
-          "/" = {
-            proxyPass = "http://127.0.0.1:${toString port}";
-            extraConfig = ''
-              ${forwardAddress}
-              proxy_buffering off;
-            '';
+        else
+          {
+            "/" = {
+              proxyPass = "http://127.0.0.1:${toString port}";
+              extraConfig = ''
+                ${forwardAddress}
+                proxy_buffering off;
+              '';
+            };
+            # challenge websockets; the nginx behind this isolates them from the site.
+            # The gateway cannot ask CTFd who is connecting, so that happens here.
+            "^~ /pwn/" = {
+              proxyPass = "http://127.0.0.1:${toString (
+                if split
+                then gatewayPort
+                else port
+              )}";
+              proxyWebsockets = true;
+              extraConfig = ''
+                ${forwardAddress}
+                proxy_read_timeout 360s;
+                ${lib.optionalString split ''
+                  auth_request /_pwn_auth;
+                  auth_request_set $ctf_user $upstream_http_x_ctf_user;
+                  proxy_set_header X-Ctf-User $ctf_user;
+                ''}
+              '';
+            };
+            "^~ /setup".return = "403";
+          }
+          // lib.optionalAttrs (split && !cfg.setup.enable) {
+            "= /_pwn_auth" = {
+              proxyPass = "http://127.0.0.1:${toString port}/plugins/pwnauth";
+              extraConfig = ''
+                internal;
+                ${forwardAddress}
+                proxy_pass_request_body off;
+                proxy_set_header Content-Length "";
+                proxy_set_header Content-Type application/json;
+              '';
+            };
           };
-          # challenge websockets; the nginx behind this isolates them from the site
-          "^~ /pwn/" = {
-            proxyPass = "http://127.0.0.1:${toString (
-              if split
-              then gatewayPort
-              else port
-            )}";
-            proxyWebsockets = true;
-            extraConfig = ''
-              ${forwardAddress}
-              proxy_read_timeout 360s;
-            '';
-          };
-          "^~ /setup".return = "403";
-        };
     };
   };
 }

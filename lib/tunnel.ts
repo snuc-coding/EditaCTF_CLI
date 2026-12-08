@@ -49,7 +49,7 @@ export function openTunnel(
       opened
         ? e.reason || "connection closed"
         : e.code === 1006
-          ? "could not connect (the container may be down, or you are connecting too often)"
+          ? "could not connect (you may be logged out or have too many sessions open, or the container is down)"
           : e.reason || `could not connect (code ${e.code})`,
     )
   return {

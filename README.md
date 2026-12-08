@@ -45,7 +45,7 @@ podman-compose -f infra/compose.yml -f infra/compose.example.yml up -d --build  
 nginx listens on `127.0.0.1:18081` over plain HTTP and expects TLS to end in front of it.
 
 - **Finish CTFd's `/setup` before exposing the site**, or the first visitor becomes admin.
-- **Client addresses.** Rate and connection limits are per address. Only peers listed in
+- **Client addresses.** CTFd's rate limits are per address. Only peers listed in
   `infra/trusted-proxies.conf` (Cloudflare by default) may set it. Behind a proxy on the
   same host, Podman shows every request as coming from the container network, so all
   players would share one limit. Point `TRUSTED_PROXIES` at a file such as
@@ -133,7 +133,10 @@ namespaces), so disable it only where needed. `challenges/shell-game` is an exam
 not reach CTFd, its database or its secrets. On NixOS set
 `custom.ctf.challengeUser.enable = true`. Elsewhere, run `infra/compose.challenges.yml`
 plus your challenge services as a second rootless Podman user, and point the front proxy's
-`/pwn/` at its port (`127.0.0.1:18082`). The kernel is still shared; use a separate machine
+`/pwn/` at its port (`127.0.0.1:18082`). The gateway cannot reach CTFd, so that proxy must
+first ask the platform's `/plugins/pwnauth` (with the player's `Cookie` and `Authorization`,
+and `Content-Type: application/json`), refuse anything but 204, and pass on the
+`X-Ctf-User` it returns, as `nix/module.nix` does with `auth_request`. The kernel is still shared; use a separate machine
 if that matters.
 
 ## Challenges
@@ -163,8 +166,12 @@ Run CTFd in teams mode. For container challenges, put the connection command in
 `connection_info`:
 
 ```
-websocat --binary --ping-interval 30 wss://<site>/pwn/<slug>
+websocat --binary --ping-interval 30 -H="Authorization: Token $CTFD_TOKEN" wss://<site>/pwn/<slug>
 ```
+
+Connecting needs a login: the terminal uses the browser session, and other tools send an
+access token, which players create at `/settings`. Each user may hold 5 connections per
+challenge.
 
 Players can also run `challenge <id> -c` to talk to the container from the terminal itself:
 each line they type is sent to it, and Ctrl-C or Ctrl-D disconnects. This is text only, so

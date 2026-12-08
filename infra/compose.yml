@@ -37,6 +37,7 @@ services:
     volumes:
       - ctfd-uploads:/var/uploads
       - ctfd-logs:/var/log/CTFd
+      - ./ctfd-pwnauth:/opt/CTFd/CTFd/plugins/pwnauth:ro   # who is on /pwn/
     networks: [front, data]
     depends_on: [db, redis]
 

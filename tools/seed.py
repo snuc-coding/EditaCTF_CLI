@@ -44,6 +44,8 @@ dirs = [pathlib.Path(d) for d in args.dirs] or sorted(
     p.parent for p in pathlib.Path("challenges").glob("*/challenge.json"))
 existing = {c["name"]: c["id"] for c in call("GET", "/challenges?view=admin")["data"]}
 
+TOKEN_NOTE = "\n\nTo connect from your own machine, set CTFD_TOKEN to an access token from /settings."
+
 for d in dirs:
     m = json.loads((d / "challenge.json").read_text())
     slug = d.name
@@ -58,11 +60,11 @@ for d in dirs:
     missing = [f for f in m["files"] if not (d / f).is_file()]
     if missing:
         sys.exit(f"{slug}: missing {missing}; run tools/build-challenges.sh")
-    challenge = {"name": m["name"], "category": m["category"], "description": m["description"],
+    challenge = {"name": m["name"], "category": m["category"], "description": m["description"] + (TOKEN_NOTE if m.get("container") else ""),
                  "value": m["value"], "type": "standard", "state": "hidden"}
     if m.get("container"):
         scheme = "wss" if site.scheme == "https" else "ws"
-        challenge["connection_info"] = f"websocat --binary --ping-interval 30 {scheme}://{site.netloc}/pwn/{slug}"
+        challenge["connection_info"] = f"websocat --binary --ping-interval 30 -H=\"Authorization: Token $CTFD_TOKEN\" {scheme}://{site.netloc}/pwn/{slug}"
     cid = call("POST", "/challenges", challenge)["data"]["id"]
     call("POST", "/flags", {"challenge_id": cid, "content": m["flag"], "type": "static"})
     for tag in [f"slug:{slug}", f"difficulty:{m['difficulty']}"]:

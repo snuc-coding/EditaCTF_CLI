@@ -64,7 +64,10 @@ node tests/ui_e2e.mjs $SITE/; check "UI end to end" $?
 echo "--- challenge through the websocket route"
 PORT=$PORT bash tests/route.sh | tee "$work/route.log"
 grep -q "solve via nginx: exit 0" "$work/route.log"; check "exploit solves through nginx" $?
-grep -q "got prompt: 5" "$work/route.log"; check "per-address connection limit" $?
+grep -q "got prompt: 5" "$work/route.log"; check "per-user connection limit" $?
+for who in anonymous "bad token" "forged user"; do
+  grep -q "$who -> 401" "$work/route.log"; check "challenge route refuses: $who" $?
+done
 grep -q "nosuchchal -> 502" "$work/route.log"; check "unknown slug" $?
 grep -q "plain GET -> 426" "$work/route.log"; check "challenge route refuses non-websocket requests" $?
 grep -q "a/b -> 404" "$work/route.log"; check "nested challenge paths" $?

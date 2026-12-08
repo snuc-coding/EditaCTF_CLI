@@ -38,11 +38,13 @@ password = secrets.token_urlsafe(12)
 form("/register", name=name, email=f"{name}@example.com", password=password)
 form("/teams/new", name=name + "-team", password=password)
 
+token = api("/tokens", {"description": "player"})["data"]["value"]
+
 def bridge(url):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    p = subprocess.Popen(["websocat", "-E", "--binary", f"tcp-l:127.0.0.1:{port}", url],
+    p = subprocess.Popen(["websocat", "-E", "--binary", f"-H=Authorization: Token {token}", f"tcp-l:127.0.0.1:{port}", url],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1)
     return p, port
