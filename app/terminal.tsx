@@ -1,7 +1,7 @@
 import type React from "react"
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { runCli, type CliContext, COMMANDS, commandFlags, commandSubcommands } from "@/lib/cli"
+import { runCli, type CliContext, COMMANDS, commandFlags, commandSubcommands, completionKind } from "@/lib/cli"
 import { createCtfd, type Account, type ChallengeDetail } from "@/lib/ctfd"
 import { buildFs } from "@/lib/fs"
 import { renderLine } from "@/lib/render"
@@ -799,24 +799,21 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
     const word = endsWithSpace ? "" : (parts[position] ?? "")
     const head = endsWithSpace || !parts.length ? text : text.slice(0, tokens[position].start)
     const cmd = parts[0]
-    const subcommands = (subs: string[]) => (position === 1 ? subs.filter((s) => s.startsWith(word)) : [])
     let cands: string[] = []
 
     if (position === 0) {
       // Commands first, then challenge IDs once something has been typed
       cands = [...getCommandCandidates(word), ...(word ? getChallengeCandidates(word) : [])]
     } else if (word.startsWith("-")) {
-      cands = commandFlags(cmd).filter((f) => f.startsWith(word))
-    } else if (["ls", "cd", "cat", "open"].includes(cmd)) {
-      cands = getPathCandidates(word)
-    } else if (cmd === "challenge") {
-      cands = getChallengeCandidates(word)
-    } else if (cmd === "help") {
-      cands = getCommandCandidates(word)
-    } else if (cmd === "theme") {
-      cands = subcommands(THEMES.map((t) => t.id))
-    } else if (commandSubcommands(cmd).length) {
-      cands = subcommands(commandSubcommands(cmd))
+      cands = commandFlags(cmd, parts[1]).filter((f) => f.startsWith(word))
+    } else if (position === 1 && commandSubcommands(cmd).length) {
+      cands = commandSubcommands(cmd).filter((s) => s.startsWith(word))
+    } else {
+      const kind = completionKind(cmd, parts.slice(1, position))
+      if (kind === "path") cands = getPathCandidates(word)
+      else if (kind === "challenge") cands = getChallengeCandidates(word)
+      else if (kind === "command") cands = getCommandCandidates(word)
+      else if (kind === "theme") cands = THEMES.map((t) => t.id).filter((id) => id.startsWith(word))
     }
 
     if (cands.length === 0) return {}

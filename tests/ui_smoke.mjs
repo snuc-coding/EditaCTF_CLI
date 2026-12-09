@@ -148,9 +148,9 @@ try {
   }
   await usage("auth", "auth: missing subcommand")
   await usage("auth bogus", "unknown subcommand 'bogus'")
-  await usage("auth login", "missing name or email")
+  await usage("auth login", "missing name-or-email")
   await usage("auth register ada", "missing email")
-  await usage("team create", "missing team name")
+  await usage("team create", "missing name")
   await usage("profile name", "missing display name")
   await usage("cat", "cat: missing file")
   await usage("cat --refresh", "cat: missing file")

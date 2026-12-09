@@ -1,15 +1,25 @@
-import { command, option, flag, positional, subcommands as cmdTsSubcommands } from 'cmd-ts';
+import { command, option, flag, positional, restPositionals, parse, subcommands as cmdTsSubcommands } from 'cmd-ts';
 import { string, optional as optionalString } from 'cmd-ts/dist/esm/types';
 import { tokenize } from './tokenize';
 
 type Command = typeof command extends (args: any) => any ? (args: any) => any : never;
 type CommandFactory = (ctx: CliContext) => ReturnType<Command>;
 
-// cmd-ts keeps the subcommand map to itself; keep a copy so completion and validation can read it.
+// cmd-ts keeps the subcommand map to itself; keep a copy so completion, help and
+// validation can read it. `fallback` is the subcommand used when none is typed.
 type Sub = { name: string; handler: (...a: any[]) => any; register?: (o: any) => void; helpTopics?: () => any[] };
-function subcommands(config: { name: string; description: string; cmds: Record<string, Sub> }) {
-  return Object.assign(cmdTsSubcommands(config as any), { cmds: config.cmds });
+function subcommands(config: { name: string; description: string; cmds: Record<string, Sub>; fallback?: string }) {
+  return Object.assign(cmdTsSubcommands(config as any), { cmds: config.cmds, fallback: config.fallback });
 }
+
+// A handler throws this when the line parsed but cannot be run; the usage is shown under it.
+class UsageProblem extends Error {}
+
+// An option's value. The option may be left out (it reads as empty), but not given without a value.
+const flagValue = (name: string) => ({
+  type: { ...string, displayName: name },
+  defaultValue: () => '',
+});
 
 export type CliContext = {
   doDate?: () => string;
@@ -67,17 +77,17 @@ const makeCdCommand: CommandFactory = function(ctx) {
 const makeChallengeCommand: CommandFactory = function(ctx) {
   return command({
     name: 'challenge',
-    description: 'Interact with challenges (get, submit, hint)',
+    description: 'Show a challenge, or work on it with the options',
     args: {
-        hint: flag({ long: 'hint', short: 'i', description: 'Request a hint for the challenge' }),
-        submit: option({ type: string, long: 'submit', short: 's', description: 'Submit a flag for the challenge' }),
+        id: positional({ type: string, description: 'Challenge ID', displayName: 'challenge id' }),
+        hint: flag({ long: 'hint', short: 'i', description: 'Show hints' }),
         unlock: flag({ long: 'unlock', description: 'With --hint, spend points on locked hints' }),
-        connect: flag({ long: 'connect', short: 'c', description: 'Open a session with the challenge container' }),
-        id: positional({ type: string, description: 'Challenge ID', displayName: 'id' }),
+        submit: option({ ...flagValue('flag'), long: 'submit', short: 's', description: 'Flag to submit' }),
+        connect: flag({ long: 'connect', short: 'c', description: "Talk to its container in this terminal; Shift-Enter sends bytes, Ctrl-C leaves" }),
     },
     handler: async function(args: { id: string; hint: boolean; submit?: string; unlock?: boolean; connect?: boolean }) {
       if (!ctx.doChallenge) return 'Challenge logic not implemented.';
-      return await ctx.doChallenge(args.id, { hint: args.hint, submit: args.submit, unlock: args.unlock, connect: args.connect });
+      return await ctx.doChallenge(args.id, { hint: args.hint, submit: args.submit || undefined, unlock: args.unlock, connect: args.connect });
     },
   });
 };
@@ -85,16 +95,17 @@ const makeChallengeCommand: CommandFactory = function(ctx) {
 const makeChallengesCommand: CommandFactory = function(ctx) {
   return command({
     name: 'challenges',
-    description: 'List challenges in table format. Filter by category/name/id.',
+    description: 'List challenges',
     args: {
-      filter: option({ type: string, long: 'filter', short: 'f', description: 'Filter by category/id/name', defaultValue: () => '' }),
+      text: positional({ type: optionalString(string), description: 'Filter by category, id or name', displayName: 'text' }),
+      filter: option({ ...flagValue('text'), long: 'filter', short: 'f', description: 'Filter text' }),
       all: flag({ long: 'all', description: 'List all challenges' }),
-      json: flag({ long: 'json', description: 'Output as minified JSON' }),
+      json: flag({ long: 'json', description: 'Output as JSON' }),
     },
-    handler: async function(args) {
+    handler: async function(args: { text?: string; filter?: string; all: boolean; json: boolean }) {
       if (!ctx.doChallenges) return 'No challenges available.';
       return await ctx.doChallenges({
-        filter: args.filter,
+        filter: args.filter || args.text || '',
         all: args.all,
         json: args.json,
       });
@@ -117,12 +128,12 @@ const makeClearCommand: CommandFactory = function(ctx) {
 const makeCatCommand: CommandFactory = function(ctx) {
   return command({
     name: 'cat',
-    description: 'Display file contents',
+    description: 'Show a file; --refresh fetches it again',
     args: {
-      path: positional({ type: optionalString(string), description: 'File to display', displayName: 'path' }),
+      path: positional({ type: string, description: 'File to display', displayName: 'file' }),
       refresh: flag({ long: 'refresh', description: 'Force refresh file content' }),
     },
-    handler: async function(args: { path?: string; refresh: boolean }) {
+    handler: async function(args: { path: string; refresh: boolean }) {
       if (!ctx.doCat) return 'cat: not implemented';
       return await ctx.doCat(args.path, { refresh: args.refresh });
     },
@@ -139,7 +150,7 @@ const makeHelpCommand: CommandFactory = function(ctx) {
     handler: function(args: { command?: string }) {
       const topic = args.command?.trim();
       if (topic && topic.length > 0) {
-        const detailed = formatCommandDetail(topic, ctx);
+        const detailed = formatCommandDetail(topic);
         return detailed ?? `No detailed help available for '${topic}'. Try 'help' for all commands.`;
       }
       return formatCommandList(ctx);
@@ -201,11 +212,11 @@ const makeWhoamiCommand: CommandFactory = function(ctx) {
 const makeOpenCommand: CommandFactory = function(ctx) {
   return command({
     name: 'open',
-    description: 'Open and display file contents',
+    description: 'Same as cat',
     args: {
-      path: positional({ type: optionalString(string), description: 'File to open', displayName: 'path' }),
+      path: positional({ type: string, description: 'File to open', displayName: 'file' }),
     },
-    handler: async function(args: { path?: string }) {
+    handler: async function(args: { path: string }) {
       if (!ctx.doOpen) return 'open: not implemented';
       return await ctx.doOpen(args.path);
     },
@@ -301,8 +312,9 @@ const makeTeamCommand: CommandFactory = function(ctx) {
 
   return subcommands({
     name: 'team',
-    description: 'Team management (create, join, show)',
+    description: 'Show, create or join a team',
     cmds: { create: createCmd, join: joinCmd, show: showCmd },
+    fallback: 'show',
   });
 };
 
@@ -321,18 +333,21 @@ const makeProfileCommand: CommandFactory = function(ctx) {
     name: 'name',
     description: 'Set display name',
     args: {
-      displayName: positional({ type: string, description: 'Your display name', displayName: 'display_name' }),
+      displayName: restPositionals({ type: string, description: 'Your display name', displayName: 'display name' }),
     },
-    handler: async function(args: { displayName: string }) {
+    handler: async function(args: { displayName: string[] }) {
       if (!ctx.doProfile) return 'profile: not implemented';
-      return await ctx.doProfile('name', args.displayName);
+      const name = args.displayName.join(' ').trim();
+      if (!name) throw new UsageProblem('profile name: missing display name');
+      return await ctx.doProfile('name', name);
     },
   });
 
   return subcommands({
     name: 'profile',
-    description: 'Manage user profile (show, name)',
+    description: 'Show or change your profile',
     cmds: { show: showCmd, name: nameCmd },
+    fallback: 'show',
   });
 };
 
@@ -384,7 +399,7 @@ const makeAuthCommand: CommandFactory = function(ctx) {
 
   return subcommands({
     name: 'auth',
-    description: 'Authentication (register, login, logout, me)',
+    description: 'Register, log in or out',
     cmds: { register: registerCmd, login: loginCmd, logout: logoutCmd, me: meCmd },
   });
 };
@@ -392,9 +407,9 @@ const makeAuthCommand: CommandFactory = function(ctx) {
 const makeThemeCommand: CommandFactory = function(ctx) {
   return command({
     name: 'theme',
-    description: 'List or change colour themes',
+    description: 'List colour themes, or switch to one (remembered in this browser)',
     args: {
-      name: positional({ type: optionalString(string), description: 'Theme to switch to', displayName: 'name' }),
+      name: positional({ type: optionalString(string), description: 'Theme to switch to', displayName: 'theme' }),
     },
     handler: function(args: { name?: string }) {
       if (!ctx.doTheme) return 'theme: not implemented';
@@ -486,41 +501,51 @@ function formatCommandList(ctx: CliContext): string {
   return lines.join('\n');
 }
 
-// What the command definitions say each command takes, read from the cmd-ts objects themselves.
-// The stub context is enough: nothing here runs a handler.
-const stubContext = {} as CliContext;
-type Shape = { flags: string[]; positionals: number; required: number; subs: Record<string, Shape> };
+// What the command definitions say each command takes, read from the cmd-ts objects
+// themselves. The stub context is enough: nothing here runs a handler.
+type Arg = { name: string; required: boolean; rest: boolean };
+type Opt = { long: string; short?: string; value?: string; description: string };
+type Shape = { description: string; args: Arg[]; opts: Opt[]; subs: Record<string, Shape>; fallback?: string };
 
 function shapeOf(def: any): Shape {
-  const names = { forceFlagLongNames: new Set<string>(), forceFlagShortNames: new Set<string>(), forceOptionLongNames: new Set<string>(), forceOptionShortNames: new Set<string>() };
-  def.register?.(names);
-  const topics: { category: string; defaults: string[] }[] = def.helpTopics?.() ?? [];
-  const positionals = topics.filter((t) => t.category === 'arguments');
+  const args: Arg[] = [];
+  const opts: Opt[] = [];
+  for (const topic of (def.helpTopics?.() ?? []) as { category: string; usage: string; description: string }[]) {
+    if (topic.category === 'arguments') {
+      const m = /^([<[])(\.\.\.)?(.+)[>\]]$/.exec(topic.usage)!;
+      args.push({ name: m[3], required: m[1] === '<', rest: !!m[2] });
+    } else {
+      const m = /^--([\w-]+)(?:, -(\w))?(?: <(.+)>)?$/.exec(topic.usage);
+      if (m && m[1] !== 'help') opts.push({ long: m[1], short: m[2], value: m[3], description: topic.description });
+    }
+  }
   const subs: Record<string, Shape> = {};
   for (const [name, sub] of Object.entries<any>(def.cmds ?? {})) subs[name] = shapeOf(sub);
-  // A subcommand group registers all its members' flags; only the members' own flags belong to them
-  const own = Object.keys(subs).length ? [] : [...names.forceFlagLongNames, ...names.forceOptionLongNames, ...names.forceFlagShortNames, ...names.forceOptionShortNames];
-  return {
-    flags: own.map((n) => (n.length === 1 ? `-${n}` : `--${n}`)),
-    positionals: positionals.length,
-    required: positionals.filter((t) => !t.defaults.includes('optional')).length,
-    subs,
-  };
+  return { description: stripAnsi(def.description ?? ''), args, opts, subs, fallback: def.fallback };
 }
 
 let shapes: Record<string, Shape> | undefined;
 function shape(name: string): Shape | undefined {
-  shapes ??= Object.fromEntries(Object.entries(commandMap).map(([n, make]) => [n, shapeOf(make(stubContext))]));
+  shapes ??= Object.fromEntries(Object.entries(commandMap).map(([n, make]) => [n, shapeOf(make({} as CliContext))]));
   return Object.hasOwn(shapes, name) ? shapes[name] : undefined;
 }
 
-// Options Tab can complete, besides --help which every command takes. Long forms sort first.
-export function commandFlags(name: string): string[] {
+function stripAnsi(value: string): string {
+  return value.replace(/\u001b\[[0-9;]*m/g, '');
+}
+
+// The shape of `name`, or of its subcommand when the first word names one
+function shapeFor(name: string, sub?: string): Shape | undefined {
   const s = shape(name);
+  return s && sub !== undefined && Object.hasOwn(s.subs, sub) ? s.subs[sub] : s;
+}
+
+// Options Tab can complete, besides --help which every command takes. Short forms come first.
+export function commandFlags(name: string, sub?: string): string[] {
+  const s = shapeFor(name, sub);
   if (!s) return [];
-  const long = s.flags.filter((f) => f.startsWith('--')).sort();
-  const short = s.flags.filter((f) => !f.startsWith('--')).sort();
-  return [...short, ...long, '--help'];
+  const opts = s.opts.slice().sort((a, b) => a.long.localeCompare(b.long));
+  return [...opts.flatMap((o) => (o.short ? [`-${o.short}`] : [])).sort(), ...opts.map((o) => `--${o.long}`), '--help'];
 }
 
 // Subcommands of a command, in the order it declares them; empty if it has none.
@@ -528,232 +553,119 @@ export function commandSubcommands(name: string): string[] {
   return Object.keys(shape(name)?.subs ?? {});
 }
 
-// What each command accepts. cmd-ts cannot describe subcommands, so this is written out.
-const USAGE: Record<string, [string, string][]> = {
-  date: [['date', 'Show current date and time']],
-  help: [['help [command]', 'List commands, or describe one']],
-  ls: [['ls [path]', 'List a directory']],
-  cd: [['cd [path]', 'Change directory; without a path, go to /']],
-  cat: [['cat <file> [--refresh]', 'Show a file; --refresh fetches it again']],
-  open: [['open <file>', 'Same as cat']],
-  export: [['export [state]', 'Show your user, team and score']],
-  challenge: [
-    ['challenge <id>', 'Show a challenge'],
-    ['challenge <id> -i [--unlock]', 'Show hints (--hint); --unlock spends points on locked ones'],
-    ['challenge <id> -s <flag>', 'Submit a flag (--submit)'],
-    ['challenge <id> -c', 'Talk to its container in this terminal (--connect); Shift-Enter sends bytes, Ctrl-C leaves'],
-  ],
-  challenges: [
-    ['challenges [--all]', 'List challenges'],
-    ['challenges -f <text>', 'Filter by category, id or name (--filter)'],
-    ['challenges --json', 'Output as JSON'],
-  ],
-  clear: [['clear', 'Clear the terminal']],
-  fetch: [['fetch', 'Show the welcome banner again']],
-  news: [['news', 'Open the announcements panel; Esc closes it']],
-  exit: [['exit', 'Close the terminal, after asking']],
-  theme: [
-    ['theme [list]', 'List colour themes'],
-    ['theme <name>', 'Switch theme; remembered in this browser'],
-  ],
-  pwd: [['pwd', 'Print working directory']],
-  whoami: [['whoami', 'Display current user']],
-  rules: [['rules', 'Display CTF rules']],
-  leaderboard: [['leaderboard [--json]', 'Show rankings']],
-  teams: [['teams [--json]', 'List all teams']],
-  reload: [['reload', 'Reload CTF data']],
-  team: [
-    ['team [show]', 'Show your team'],
-    ['team create <name>', 'Create and join a team'],
-    ['team join <name>', 'Join a team'],
-  ],
-  profile: [
-    ['profile [show]', 'Show your profile'],
-    ['profile name <display_name>', 'Change your display name'],
-  ],
-  auth: [
-    ['auth register <name> <email>', 'Create an account'],
-    ['auth login <name-or-email>', 'Log in'],
-    ['auth logout', 'Log out'],
-    ['auth me', 'Show the logged-in user'],
-  ],
+// What the word being completed stands for, given the words typed before it after the command.
+// Arguments are told apart by the name their definition gives them.
+const COMPLETES: Record<string, 'path' | 'challenge' | 'command' | 'theme'> = {
+  path: 'path',
+  file: 'path',
+  'challenge id': 'challenge',
+  command: 'command',
+  theme: 'theme',
 };
 
-function formatCommandDetail(commandName: string, ctx: CliContext): string | null {
+export function completionKind(name: string, before: string[]): 'path' | 'challenge' | 'command' | 'theme' | undefined {
+  let s = shape(name);
+  if (!s) return undefined;
+  if (Object.keys(s.subs).length) {
+    if (!before.length || !Object.hasOwn(s.subs, before[0])) return undefined;
+    s = s.subs[before[0]];
+    before = before.slice(1);
+  }
+  let index = 0;
+  for (let i = 0; i < before.length; i++) {
+    const word = before[i];
+    if (!word.startsWith('-')) {
+      index++;
+      continue;
+    }
+    const opt = s.opts.find((o) => word === `-${o.short}` || word === `--${o.long}`);
+    if (opt?.value && ++i >= before.length) return undefined; // the word being completed is that option's value
+  }
+  const arg = s.args[index] ?? (s.args.at(-1)?.rest ? s.args.at(-1) : undefined);
+  return arg && COMPLETES[arg.name];
+}
+
+// The usage lines of a command: the command with each of its options, or each of its subcommands
+function usageLines(name: string, s: Shape): [string, string][] {
+  const form = (path: string, of: Shape) =>
+    path + of.args.map((a) => ' ' + (a.rest ? `[${a.name}...]` : a.required ? `<${a.name}>` : `[${a.name}]`)).join('');
+  const lines = (path: string, of: Shape): [string, string][] => [
+    [form(path, of), of.description],
+    ...of.opts.map((o): [string, string] => [
+      `${form(path, of)} ${o.short ? `-${o.short}, ` : ''}--${o.long}${o.value ? ` <${o.value}>` : ''}`,
+      o.description,
+    ]),
+  ];
+  const subs = Object.entries(s.subs);
+  if (!subs.length) return lines(name, s);
+  return subs.flatMap(([sub, of]) => lines(sub === s.fallback ? `${name} [${sub}]` : `${name} ${sub}`, of));
+}
+
+function formatCommandDetail(commandName: string): string | null {
   const name = commandName.toLowerCase();
-  if (!Object.hasOwn(commandMap, name)) return null;
-  const usage = USAGE[name];
+  const s = shape(name);
+  if (!s) return null;
+  const usage = usageLines(name, s);
   const widest = Math.max(...usage.map(([form]) => form.length));
-  return [
-    `${name}: ${stripAnsi((commandMap[name](ctx) as any).description)}`,
-    '',
-    'Usage:',
-    ...usage.map(([form, description]) => `  ${form.padEnd(widest)}  ${description}`),
-  ].join('\n');
+  return [`${name}: ${s.description}`, '', 'Usage:', ...usage.map(([form, description]) => `  ${form.padEnd(widest)}  ${description}`)].join('\n');
 }
 
-function stripAnsi(value: string): string {
-  return value.replace(/\u001b\[[0-9;]*m/g, '');
-}
+const lowerFirst = (text: string) => text.replace(/^./, (c) => c.toLowerCase());
 
-// The complaint about a command line that cannot be run, or null if nothing is missing.
-function usageError(cmd: string, args: string[]): string | null {
-  const [first, second, third] = args;
-  if (cmd === 'cat' || cmd === 'open') {
-    return args.some((a) => !a.startsWith('-')) ? null : `${cmd}: missing file`;
+// The complaint about a command line that did not parse, from what cmd-ts reported
+function describeFailure(path: string, s: Shape, errors: { message: string; nodes: { raw?: string }[] }[]): string {
+  const unknown = errors.find((e) => e.message === 'Unknown arguments');
+  if (unknown) {
+    const raw = unknown.nodes.map((n) => n.raw ?? '');
+    const option = raw.find((r) => r.startsWith('-'));
+    return option
+      ? `${path}: unknown option '${option}'`
+      : `${path}: too many arguments. Leave the password out (you will be asked for it) and quote names with spaces, like "two words".`;
   }
-  if (cmd === 'challenge') {
-    const options = ['-i', '-h', '--hint', '--unlock', '-s', '--submit', '-c', '--connect'];
-    const submit = args.findIndex((a) => a === '-s' || a === '--submit');
-    const value = args[submit + 1];
-    if ((submit !== -1 && (!value || options.includes(value))) || args.includes('--submit=')) return 'challenge: missing flag to submit';
-    return args.some((a, i) => !a.startsWith('-') && !(submit !== -1 && i === submit + 1)) ? null : 'challenge: missing challenge id';
-  }
-  if (cmd === 'challenges') {
-    const filter = args.findIndex((a) => a === '-f' || a === '--filter');
-    const missing = (filter !== -1 && (!args[filter + 1] || args[filter + 1].startsWith('-'))) || args.includes('--filter=');
-    return missing ? 'challenges: missing filter text' : null;
-  }
-  const subs = commandSubcommands(cmd);
-  if (subs.length) {
-    // team and profile fall back to 'show'; auth has no default
-    const fallback = cmd !== 'auth';
-    if (!first) return fallback ? null : `${cmd}: missing subcommand`;
-    if (!subs.includes(first)) return `${cmd}: unknown subcommand '${first}'`;
-  }
-  if (cmd === 'auth') {
-    if (first === 'register' && !second) return 'auth register: missing name and email';
-    if (first === 'register' && !third) return 'auth register: missing email';
-    if (first === 'login' && !second) return 'auth login: missing name or email';
-  }
-  if (cmd === 'team' && (first === 'create' || first === 'join') && !second) return `team ${first}: missing team name`;
-  if (cmd === 'profile' && first === 'name' && !args.slice(1).join(' ').trim()) return 'profile name: missing display name';
-  return null;
+  const missing = errors.flatMap((e) => {
+    const name = /^No value provided for (.+)$/.exec(e.message)?.[1];
+    if (!name) return [];
+    const opt = s.opts.find((o) => name === `-${o.short}` || name === `--${o.long}`);
+    return [opt ? lowerFirst(opt.description) : name];
+  });
+  return missing.length ? `${path}: missing ${missing.join(' and ')}` : `${path}: ${errors[0]?.message ?? 'cannot run'}`;
 }
 
 // CLI Runner
 export async function runCli(raw: string, ctx: CliContext): Promise<string> {
   const { tokens, unterminated } = tokenize(raw);
   if (unterminated) return 'syntax error: missing closing quote';
-  const parts = tokens.map((t) => t.value);
-  const cmdName = parts[0] ?? '';
-  const args = parts.slice(1);
+  const [cmdName = '', ...args] = tokens.map((t) => t.value);
   if (!cmdName) return '';
   // hasOwn: words like 'constructor' are not commands
   if (!Object.hasOwn(commandMap, cmdName)) return `${cmdName}: command not found. Type 'help' to see available commands.`;
-  if (args.includes('--help')) return formatCommandDetail(cmdName, ctx)!;
-  const problem = usageError(cmdName, args);
-  if (problem) return `${problem}\n\n${formatCommandDetail(cmdName, ctx)}`;
-  const cmd = commandMap[cmdName](ctx);
+  if (args.includes('--help') || args.includes('-h')) return formatCommandDetail(cmdName)!;
+  const refuse = (problem: string) => `${problem}\n\n${formatCommandDetail(cmdName)}`;
 
-  // Refuse extra words instead of silently dropping them: an unquoted name, or a
-  // password typed on the command line.
-  const maxArgs: Record<string, number> = { 'auth register': 3, 'auth login': 2, 'team create': 2, 'team join': 2 };
-  const limit = maxArgs[`${cmdName} ${args[0]}`];
-  if (limit !== undefined && args.length > limit) {
-    return `${cmdName} ${args[0]}: too many arguments. Leave the password out (you will be asked for it) and quote names with spaces, like "two words".`;
+  const def: any = commandMap[cmdName](ctx);
+  const s = shape(cmdName)!;
+  let argv = args;
+  if (Object.keys(s.subs).length) {
+    if (!argv.length && s.fallback) argv = [s.fallback];
+    if (!argv.length) return refuse(`${cmdName}: missing subcommand`);
+    if (!Object.hasOwn(s.subs, argv[0])) return refuse(`${cmdName}: unknown subcommand '${argv[0]}'`);
+  }
+  const here = shapeFor(cmdName, argv[0])!;
+  const path = here === s ? cmdName : `${cmdName} ${argv[0]}`;
+
+  // cmd-ts reads an option given without a value as left out when it has a default
+  for (const [i, word] of argv.entries()) {
+    const opt = here.opts.find((o) => o.value && (word === `-${o.short}` || word === `--${o.long}` || word === `--${o.long}=`));
+    if (opt && (word.endsWith('=') || !argv[i + 1] || argv[i + 1].startsWith('-'))) return refuse(`${path}: missing ${lowerFirst(opt.description)}`);
   }
 
-  let argObj: any = {};
-  if (cmdName === 'ls') {
-    argObj = { path: args[0] || undefined };
-  } else if (cmdName === 'cd') {
-    argObj = { path: args[0] || undefined };
-  } else if (cmdName === 'cat') {
-    argObj = {
-      path: args.find((a) => !a.startsWith('-')),
-      refresh: args.includes('--refresh'),
-    };
-  } else if (cmdName === 'theme') {
-    argObj = { name: args[0] || undefined };
-  } else if (cmdName === 'help') {
-    argObj = { command: args[0] || undefined };
-  } else if (cmdName === 'export') {
-    argObj = { target: args[0] || undefined };
-  } else if (cmdName === 'date') {
-    argObj = {};
-  } else if (cmdName === 'challenge') {
-    // -s <flag> or --submit=<flag>; the challenge id is the first other non-option
-    let submitValue: string | undefined;
-    const submitIndex = args.findIndex((a) => a === '-s' || a === '--submit');
-    if (submitIndex !== -1) {
-      submitValue = args[submitIndex + 1];
-    } else {
-      submitValue = args.find((a) => a.startsWith('--submit='))?.slice('--submit='.length);
-    }
-    argObj = {
-      id: args.find((a, i) => !a.startsWith('-') && !(submitIndex !== -1 && i === submitIndex + 1)),
-      hint: ['--hint', '-i', '-h'].some((o) => args.some((a, i) => a === o && !(submitIndex !== -1 && i === submitIndex + 1))),
-      submit: submitValue,
-      unlock: args.includes('--unlock'),
-      connect: args.includes('--connect') || args.includes('-c'),
-    };
-  } else if (cmdName === 'challenges') {
-    const filterIndex = args.findIndex((a) => a === '-f' || a === '--filter');
-    argObj = {
-      filter:
-        (filterIndex !== -1
-          ? args[filterIndex + 1]
-          : (args.find((a) => a.startsWith('--filter='))?.slice('--filter='.length) ?? args.find((a) => !a.startsWith('-')))) || '',
-      all: args.includes('--all'),
-      json: args.includes('--json'),
-    };
-  } else if (cmdName === 'pwd') {
-    argObj = {};
-  } else if (cmdName === 'whoami') {
-    argObj = {};
-  } else if (cmdName === 'open') {
-    argObj = { path: args.find((a) => !a.startsWith('-')) };
-  } else if (cmdName === 'rules') {
-    argObj = {};
-  } else if (cmdName === 'leaderboard') {
-    argObj = {
-      json: args.includes('--json'),
-    };
-  } else if (cmdName === 'teams') {
-    argObj = {
-      json: args.includes('--json'),
-    };
-  } else if (cmdName === 'reload') {
-    argObj = {};
-  } else if (cmdName === 'team') {
-    // Subcommand: team <subcommand> [args]
-    const subCmd = args[0];
-    if (subCmd === 'create') {
-      argObj = { command: 'create', args: { name: args[1] } };
-    } else if (subCmd === 'join') {
-      argObj = { command: 'join', args: { name: args[1] } };
-    } else {
-      argObj = { command: 'show', args: {} };
-    }
-  } else if (cmdName === 'profile') {
-    // Subcommand: profile <subcommand> [args]
-    const subCmd = args[0];
-    if (subCmd === 'name') {
-      // Join remaining args as display name (supports spaces)
-      const displayName = args.slice(1).join(' ');
-      argObj = { command: 'name', args: { displayName } };
-    } else {
-      argObj = { command: 'show', args: {} };
-    }
-  } else if (cmdName === 'auth') {
-    // Subcommand: auth <subcommand> [args]
-    const subCmd = args[0];
-    if (subCmd === 'register') {
-      argObj = { command: 'register', args: { name: args[1], email: args[2] } };
-    } else if (subCmd === 'login') {
-      argObj = { command: 'login', args: { email: args[1] } };
-    } else if (subCmd === 'logout') {
-      argObj = { command: 'logout', args: {} };
-    } else {
-      argObj = { command: 'me', args: {} };
-    }
+  const parsed: any = await parse(def, argv);
+  if (parsed._tag !== 'ok') return refuse(describeFailure(path, here, parsed.error.errors));
+  try {
+    const result = await def.handler(parsed.value);
+    return result ?? '';
+  } catch (e) {
+    if (e instanceof UsageProblem) return refuse(e.message);
+    throw e;
   }
-  
-  const result = await cmd.handler(argObj);
-  // For subcommands, result might be { command, value }
-  if (result && typeof result === 'object' && 'value' in result) {
-    return (result as any).value ?? '';
-  }
-  return result ?? '';
 }
