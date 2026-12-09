@@ -1,9 +1,15 @@
-import { command, option, flag, positional, subcommands } from 'cmd-ts';
+import { command, option, flag, positional, subcommands as cmdTsSubcommands } from 'cmd-ts';
 import { string, optional as optionalString } from 'cmd-ts/dist/esm/types';
 import { tokenize } from './tokenize';
 
 type Command = typeof command extends (args: any) => any ? (args: any) => any : never;
 type CommandFactory = (ctx: CliContext) => ReturnType<Command>;
+
+// cmd-ts keeps the subcommand map to itself; keep a copy so completion and validation can read it.
+type Sub = { name: string; handler: (...a: any[]) => any; register?: (o: any) => void; helpTopics?: () => any[] };
+function subcommands(config: { name: string; description: string; cmds: Record<string, Sub> }) {
+  return Object.assign(cmdTsSubcommands(config as any), { cmds: config.cmds });
+}
 
 export type CliContext = {
   doDate?: () => string;
@@ -63,7 +69,7 @@ const makeChallengeCommand: CommandFactory = function(ctx) {
     name: 'challenge',
     description: 'Interact with challenges (get, submit, hint)',
     args: {
-        hint: flag({ long: 'hint', short: 'h', description: 'Request a hint for the challenge' }),
+        hint: flag({ long: 'hint', short: 'i', description: 'Request a hint for the challenge' }),
         submit: option({ type: string, long: 'submit', short: 's', description: 'Submit a flag for the challenge' }),
         unlock: flag({ long: 'unlock', description: 'With --hint, spend points on locked hints' }),
         connect: flag({ long: 'connect', short: 'c', description: 'Open a session with the challenge container' }),
@@ -480,17 +486,46 @@ function formatCommandList(ctx: CliContext): string {
   return lines.join('\n');
 }
 
-// Options Tab can complete, besides --help which every command takes.
-const FLAGS: Record<string, string[]> = {
-  cat: ['--refresh'],
-  challenge: ['-c', '-i', '-s', '--connect', '--hint', '--submit', '--unlock'],
-  challenges: ['-f', '--all', '--filter', '--json'],
-  leaderboard: ['--json'],
-  teams: ['--json'],
-};
+// What the command definitions say each command takes, read from the cmd-ts objects themselves.
+// The stub context is enough: nothing here runs a handler.
+const stubContext = {} as CliContext;
+type Shape = { flags: string[]; positionals: number; required: number; subs: Record<string, Shape> };
 
+function shapeOf(def: any): Shape {
+  const names = { forceFlagLongNames: new Set<string>(), forceFlagShortNames: new Set<string>(), forceOptionLongNames: new Set<string>(), forceOptionShortNames: new Set<string>() };
+  def.register?.(names);
+  const topics: { category: string; defaults: string[] }[] = def.helpTopics?.() ?? [];
+  const positionals = topics.filter((t) => t.category === 'arguments');
+  const subs: Record<string, Shape> = {};
+  for (const [name, sub] of Object.entries<any>(def.cmds ?? {})) subs[name] = shapeOf(sub);
+  // A subcommand group registers all its members' flags; only the members' own flags belong to them
+  const own = Object.keys(subs).length ? [] : [...names.forceFlagLongNames, ...names.forceOptionLongNames, ...names.forceFlagShortNames, ...names.forceOptionShortNames];
+  return {
+    flags: own.map((n) => (n.length === 1 ? `-${n}` : `--${n}`)),
+    positionals: positionals.length,
+    required: positionals.filter((t) => !t.defaults.includes('optional')).length,
+    subs,
+  };
+}
+
+let shapes: Record<string, Shape> | undefined;
+function shape(name: string): Shape | undefined {
+  shapes ??= Object.fromEntries(Object.entries(commandMap).map(([n, make]) => [n, shapeOf(make(stubContext))]));
+  return Object.hasOwn(shapes, name) ? shapes[name] : undefined;
+}
+
+// Options Tab can complete, besides --help which every command takes. Long forms sort first.
 export function commandFlags(name: string): string[] {
-  return Object.hasOwn(commandMap, name) ? [...(FLAGS[name] ?? []), '--help'] : [];
+  const s = shape(name);
+  if (!s) return [];
+  const long = s.flags.filter((f) => f.startsWith('--')).sort();
+  const short = s.flags.filter((f) => !f.startsWith('--')).sort();
+  return [...short, ...long, '--help'];
+}
+
+// Subcommands of a command, in the order it declares them; empty if it has none.
+export function commandSubcommands(name: string): string[] {
+  return Object.keys(shape(name)?.subs ?? {});
 }
 
 // What each command accepts. cmd-ts cannot describe subcommands, so this is written out.
@@ -579,21 +614,20 @@ function usageError(cmd: string, args: string[]): string | null {
     const missing = (filter !== -1 && (!args[filter + 1] || args[filter + 1].startsWith('-'))) || args.includes('--filter=');
     return missing ? 'challenges: missing filter text' : null;
   }
+  const subs = commandSubcommands(cmd);
+  if (subs.length) {
+    // team and profile fall back to 'show'; auth has no default
+    const fallback = cmd !== 'auth';
+    if (!first) return fallback ? null : `${cmd}: missing subcommand`;
+    if (!subs.includes(first)) return `${cmd}: unknown subcommand '${first}'`;
+  }
   if (cmd === 'auth') {
-    if (!first) return 'auth: missing subcommand';
-    if (!['register', 'login', 'logout', 'me'].includes(first)) return `auth: unknown subcommand '${first}'`;
     if (first === 'register' && !second) return 'auth register: missing name and email';
     if (first === 'register' && !third) return 'auth register: missing email';
     if (first === 'login' && !second) return 'auth login: missing name or email';
   }
-  if (cmd === 'team') {
-    if (first && !['create', 'join', 'show'].includes(first)) return `team: unknown subcommand '${first}'`;
-    if ((first === 'create' || first === 'join') && !second) return `team ${first}: missing team name`;
-  }
-  if (cmd === 'profile') {
-    if (first && !['show', 'name'].includes(first)) return `profile: unknown subcommand '${first}'`;
-    if (first === 'name' && !args.slice(1).join(' ').trim()) return 'profile name: missing display name';
-  }
+  if (cmd === 'team' && (first === 'create' || first === 'join') && !second) return `team ${first}: missing team name`;
+  if (cmd === 'profile' && first === 'name' && !args.slice(1).join(' ').trim()) return 'profile name: missing display name';
   return null;
 }
 

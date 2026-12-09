@@ -1,7 +1,7 @@
 import type React from "react"
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { runCli, type CliContext, COMMANDS, commandFlags } from "@/lib/cli"
+import { runCli, type CliContext, COMMANDS, commandFlags, commandSubcommands } from "@/lib/cli"
 import { createCtfd, type Account, type ChallengeDetail } from "@/lib/ctfd"
 import { buildFs } from "@/lib/fs"
 import { renderLine } from "@/lib/render"
@@ -815,12 +815,8 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
       cands = getCommandCandidates(word)
     } else if (cmd === "theme") {
       cands = subcommands(THEMES.map((t) => t.id))
-    } else if (cmd === "team") {
-      cands = subcommands(["create", "join", "show"])
-    } else if (cmd === "auth") {
-      cands = subcommands(["register", "login", "logout", "me"])
-    } else if (cmd === "profile") {
-      cands = subcommands(["name", "show"])
+    } else if (commandSubcommands(cmd).length) {
+      cands = subcommands(commandSubcommands(cmd))
     }
 
     if (cands.length === 0) return {}
