@@ -134,6 +134,8 @@ try {
   expect("every command completes --help", (await line()) === "ls --help ")
   await tab("team create ")
   expect("no subcommands after the subcommand", (await line()) === "team create " && (await listed()).length === 0)
+  await tab("auth lo")
+  expect("tab completes auth subcommands", (await line()) === "auth login ")
   await tab("")
   expect("tab on an empty line lists commands", (await listed())[0]?.includes("help"))
   await key("Escape", 27)

@@ -817,6 +817,8 @@ function Pane({ id, active, shown, home, cwd, setCwd, shared }: PaneProps) {
       cands = subcommands(THEMES.map((t) => t.id))
     } else if (cmd === "team") {
       cands = subcommands(["create", "join", "show"])
+    } else if (cmd === "auth") {
+      cands = subcommands(["register", "login", "logout", "me"])
     } else if (cmd === "profile") {
       cands = subcommands(["name", "show"])
     }
